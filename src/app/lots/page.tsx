@@ -1114,7 +1114,14 @@ export default function LotsPage() {
 
     setResyncSaving(true);
     try {
-      const prop = properties.find((p) => p.name === selectedLot.property_name || p.farm_id === selectedLot.farm_id) || properties[0];
+      const prop =
+        properties.find(
+          (p) =>
+            p.farm_id === selectedLot.farm_id &&
+            p.name.trim().toLowerCase() === (selectedLot.property_name || '').trim().toLowerCase()
+        ) ||
+        properties.find((p) => p.farm_id === selectedLot.farm_id) ||
+        properties[0];
       const propertyId = prop?.id || '';
 
       const res = await createResyncLot({

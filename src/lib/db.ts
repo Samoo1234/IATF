@@ -4716,9 +4716,13 @@ export async function createLot(lot: {
       .single();
 
     if (error) {
-      console.warn('createLot Supabase error, falling back to offline:', error);
-      syncEngine.markOffline();
-      return createLotOffline(lot, orgId);
+      if (isNetworkError(error)) {
+        console.warn('createLot network error, falling back to offline:', error);
+        syncEngine.markOffline();
+        return createLotOffline(lot, orgId);
+      }
+      console.error('createLot Supabase error:', error);
+      return null;
     }
 
     // Auto-generate management events
@@ -4794,9 +4798,13 @@ export async function createLot(lot: {
     invalidateCache('metrics');
     return inserted.id;
   } catch (err) {
-    console.warn('createLot exception, falling back to offline:', err);
-    syncEngine.markOffline();
-    return createLotOffline(lot, orgId);
+    if (isNetworkError(err)) {
+      console.warn('createLot network exception, falling back to offline:', err);
+      syncEngine.markOffline();
+      return createLotOffline(lot, orgId);
+    }
+    console.error('createLot exception:', err);
+    return null;
   }
 }
 
@@ -4820,8 +4828,42 @@ export async function createResyncLot(params: {
       return { success: false, error: 'Nenhuma matriz vazia informada para ressincronizar.' };
     }
 
+    const cleanCode = params.code.trim();
+
+    // Evita duplicação acidental de lote de ressincronização com mesmo código na mesma fazenda/estação
+    if (!isSystemOffline()) {
+      const orgId = await getCurrentOrgId();
+      if (orgId) {
+        const supabase = createClient();
+        const { data: prop } = await supabase
+          .from('properties')
+          .select('farm_id')
+          .eq('id', params.property_id)
+          .maybeSingle();
+
+        if (prop?.farm_id) {
+          let dupQuery = supabase
+            .from('iatf_lots')
+            .select('id, code')
+            .eq('organization_id', orgId)
+            .eq('farm_id', prop.farm_id)
+            .ilike('code', cleanCode);
+          if (params.season_id) {
+            dupQuery = dupQuery.eq('season_id', params.season_id);
+          }
+          const { data: existingDup } = await dupQuery.limit(1).maybeSingle();
+          if (existingDup) {
+            return {
+              success: false,
+              error: `Já existe um lote cadastrado com o código "${existingDup.code}" nesta fazenda. Evite duplicar a ressincronização.`,
+            };
+          }
+        }
+      }
+    }
+
     const lotId = await createLot({
-      code: params.code.trim(),
+      code: cleanCode,
       property_id: params.property_id,
       protocol_id: params.protocol_id,
       start_date: params.start_date,
@@ -4836,10 +4878,11 @@ export async function createResyncLot(params: {
 
     const addRes = await addAnimalsToLot(lotId, params.animalIds);
     if (!addRes.success) {
+      // Rollback para nunca deixar lote de 2ª IA órfão com 0 matrizes
+      await deleteLot(lotId).catch(() => {});
       return {
         success: false,
-        lotId,
-        error: addRes.error || 'Lote criado, mas ocorreu um erro ao vincular as matrizes.',
+        error: addRes.error || 'Ocorreu um erro ao vincular as matrizes. O lote vazio foi revertido automaticamente.',
       };
     }
 
