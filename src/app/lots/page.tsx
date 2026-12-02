@@ -443,6 +443,7 @@ export default function LotsPage() {
     breed_id: '',
     category_id: '',
     reproductive_status: 'vazia',
+    notes: '',
   });
   const [addModalError, setAddModalError] = useState<string | null>(null);
 
@@ -929,6 +930,7 @@ export default function LotsPage() {
       breed_id: neloreBreed,
       category_id: categories[0]?.id || '',
       reproductive_status: 'vazia',
+      notes: '',
     });
     setShowAddModal(true);
     loadAvailableAnimals(selectedLotId, '');
@@ -994,8 +996,13 @@ export default function LotsPage() {
       return;
     }
 
-    // Match property from lot
-    const matchedProp = properties.find((p) => p.name === currentLot?.property_name);
+    // Match property from lot (priorizando mesma fazenda + mesmo nome)
+    const matchedProp =
+      properties.find(
+        (p) =>
+          p.farm_id === farmId &&
+          p.name.trim().toLowerCase() === (currentLot?.property_name || '').trim().toLowerCase()
+      ) || properties.find((p) => p.farm_id === farmId);
 
     setAddModalError(null);
     setSubmittingAdd(true);
@@ -1007,6 +1014,7 @@ export default function LotsPage() {
       breed_id: quickAnimal.breed_id || undefined,
       category_id: quickAnimal.category_id || undefined,
       reproductive_status: quickAnimal.reproductive_status || 'vazia',
+      notes: quickAnimal.notes.trim() || undefined,
     });
     setSubmittingAdd(false);
 
@@ -1020,6 +1028,7 @@ export default function LotsPage() {
         breed_id: neloreBreed,
         category_id: categories[0]?.id || '',
         reproductive_status: 'vazia',
+        notes: '',
       });
       setShowAddModal(false);
       await Promise.all([handleSelectLot(selectedLotId), loadLots()]);
@@ -2744,6 +2753,19 @@ export default function LotsPage() {
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">
+                    Observação da Matriz (Opcional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Ex: Sem brinco (marca a fogo), vaca parida recém-chegada, ECC baixo, observação de manejo..."
+                    value={quickAnimal.notes}
+                    onChange={(e) => setQuickAnimal((q) => ({ ...q, notes: e.target.value }))}
+                    className="w-full bg-slate-950 border border-slate-700 text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 resize-none"
+                  />
                 </div>
 
                 <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 text-[11px] text-slate-400 space-y-1">

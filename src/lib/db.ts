@@ -961,9 +961,11 @@ export async function createAndAddAnimalToLot(
     category_id?: string;
     reproductive_status?: string;
     birth_date?: string;
+    notes?: string;
   }
 ): Promise<{ success: boolean; error?: string; alreadyExisted?: boolean; animalId?: string }> {
   const cleanTag = animal.tag_number.trim();
+  const cleanNotes = animal.notes?.trim() || null;
   const isOffline = isSystemOffline();
 
   if (isOffline) {
@@ -1009,6 +1011,22 @@ export async function createAndAddAnimalToLot(
           return { success: false, error: linkRes.error || 'Erro ao vincular matriz existente ao lote.' };
         }
 
+        if (cleanNotes) {
+          const linked = await offlineDb.lot_animals
+            .where('lot_id')
+            .equals(lotId)
+            .and((la) => la.animal_id === animalId)
+            .first();
+          if (linked) {
+            await offlineDb.lot_animals.update(linked.id, { notes: cleanNotes, updated_at: new Date().toISOString() });
+            await syncEngine.enqueueMutation('update', 'iatf_lot_animals', linked.id, targetFarmId, {
+              id: linked.id,
+              notes: cleanNotes,
+              updated_at: new Date().toISOString(),
+            }, targetOrgId);
+          }
+        }
+
         return {
           success: true,
           alreadyExisted: true,
@@ -1046,6 +1064,7 @@ export async function createAndAddAnimalToLot(
         birth_date: animal.birth_date || null,
         breed_name: breedName,
         category_name: categoryName,
+        notes: cleanNotes,
       });
 
       invalidateCache('lot_animals');
@@ -1122,6 +1141,14 @@ export async function createAndAddAnimalToLot(
       return { success: false, error: linkRes.error || 'Erro ao vincular matriz existente ao lote.' };
     }
 
+    if (cleanNotes) {
+      await supabase
+        .from('iatf_lot_animals')
+        .update({ notes: cleanNotes, updated_at: new Date().toISOString() })
+        .eq('lot_id', lotId)
+        .eq('animal_id', animalId);
+    }
+
     return {
       success: true,
       alreadyExisted: true,
@@ -1170,7 +1197,7 @@ export async function createAndAddAnimalToLot(
   const { error: linkErr } = await supabase
     .from('iatf_lot_animals')
     .upsert(
-      { lot_id: lotId, animal_id: animalId, pregnancy_status: 'pendente' },
+      { lot_id: lotId, animal_id: animalId, pregnancy_status: 'pendente', notes: cleanNotes },
       { onConflict: 'lot_id,animal_id' }
     );
 

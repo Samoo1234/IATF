@@ -926,6 +926,7 @@ class SyncEngine {
     birth_date?: string | null;
     breed_name?: string | null;
     category_name?: string | null;
+    notes?: string | null;
   }): Promise<void> {
     // 1. Salvar o animal localmente
     await this.recordOfflineAnimal({
@@ -959,6 +960,7 @@ class SyncEngine {
       },
       bulls: null,
       semen_batches: null,
+      notes: params.notes || null,
       updated_at: new Date().toISOString(),
     };
     await offlineDb.lot_animals.put(lotAnimalRecord);
@@ -978,6 +980,7 @@ class SyncEngine {
       lot_id: params.lotId,
       animal_id: params.animalId,
       pregnancy_status: 'pendente',
+      notes: params.notes || null,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     }, params.organization_id);
