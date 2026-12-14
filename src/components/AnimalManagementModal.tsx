@@ -792,24 +792,21 @@ export default function AnimalManagementModal({
                     <label className="text-xs font-semibold text-slate-300">
                       Escore de Condição Corporal (ECC na IA)
                     </label>
-                    <span className="text-xs font-mono font-bold text-emerald-400">{eccIa}</span>
+                    <span className="text-xs font-mono font-bold text-emerald-400">
+                      {eccIa ? eccIa.replace('.', ',') : '-'}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {['2.25', '2.50', '2.75', '3.00', '3.25', '3.50', '3.75'].map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setEccIa(val)}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                          eccIa === val
-                            ? 'bg-emerald-500 text-slate-950 shadow-md glow-emerald'
-                            : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-                        }`}
-                      >
-                        {val}
-                      </button>
+                  <select
+                    value={eccIa}
+                    onChange={(e) => setEccIa(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    {Array.from({ length: 15 }, (_, i) => (1.5 + i * 0.25).toFixed(2)).map((val) => (
+                      <option key={val} value={val}>
+                        {val.replace('.', ',')}
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </div>
 
                 <div>
@@ -902,24 +899,21 @@ export default function AnimalManagementModal({
                       <label className="text-xs font-semibold text-slate-300">
                         ECC no Diagnóstico
                       </label>
-                      <span className="text-xs font-mono font-bold text-amber-400">{eccDg}</span>
+                      <span className="text-xs font-mono font-bold text-amber-400">
+                        {eccDg ? eccDg.replace('.', ',') : '-'}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1">
-                      {['2.50', '2.75', '3.00', '3.25', '3.50'].map((val) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setEccDg(val)}
-                          className={`flex-1 py-2 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                            eccDg === val
-                              ? 'bg-amber-500 text-slate-950 shadow-md'
-                              : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-                          }`}
-                        >
-                          {val}
-                        </button>
+                    <select
+                      value={eccDg}
+                      onChange={(e) => setEccDg(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500 cursor-pointer"
+                    >
+                      {Array.from({ length: 15 }, (_, i) => (1.5 + i * 0.25).toFixed(2)).map((val) => (
+                        <option key={val} value={val}>
+                          {val.replace('.', ',')}
+                        </option>
                       ))}
-                    </div>
+                    </select>
                   </div>
                 </div>
 

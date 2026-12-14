@@ -1490,15 +1490,17 @@ export default function BatchLotManagementModal({
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-300 mb-1">ECC Padrão</label>
-                    <input
-                      type="number"
-                      step="0.25"
-                      min="1"
-                      max="5"
+                    <select
                       value={iaDefaultEcc}
                       onChange={(e) => setIaDefaultEcc(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-center"
-                    />
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-center cursor-pointer"
+                    >
+                      {Array.from({ length: 15 }, (_, i) => (1.5 + i * 0.25).toFixed(2)).map((val) => (
+                        <option key={val} value={val}>
+                          {val.replace('.', ',')}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -1800,16 +1802,18 @@ export default function BatchLotManagementModal({
 
                               {/* Coluna 7: ECC IA */}
                               <td className="p-2.5 text-center whitespace-nowrap">
-                                <input
-                                  type="number"
-                                  step="0.25"
-                                  min="1"
-                                  max="5"
+                                <select
                                   value={row.ecc_ia}
                                   disabled={row.skipped}
                                   onChange={(e) => updateIaRow(row.animal_id, { ecc_ia: e.target.value })}
-                                  className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono text-center focus:outline-none focus:border-emerald-500"
-                                />
+                                  className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono text-center focus:outline-none focus:border-emerald-500 cursor-pointer disabled:opacity-50"
+                                >
+                                  {Array.from({ length: 15 }, (_, i) => (1.5 + i * 0.25).toFixed(2)).map((val) => (
+                                    <option key={val} value={val}>
+                                      {val.replace('.', ',')}
+                                    </option>
+                                  ))}
+                                </select>
                               </td>
 
                               {/* Coluna 8: Pular Matriz */}
@@ -2186,15 +2190,17 @@ export default function BatchLotManagementModal({
                             />
                           </td>
                           <td className="p-3 text-center whitespace-nowrap">
-                            <input
-                              type="number"
-                              step="0.25"
-                              min="1"
-                              max="5"
+                            <select
                               value={row.ecc_dg}
                               onChange={(e) => updateDgRow(row.animal_id, { ecc_dg: e.target.value })}
-                              className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono text-center focus:outline-none focus:border-purple-500"
-                            />
+                              className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono text-center focus:outline-none focus:border-purple-500 cursor-pointer"
+                            >
+                              {Array.from({ length: 15 }, (_, i) => (1.5 + i * 0.25).toFixed(2)).map((val) => (
+                                <option key={val} value={val}>
+                                  {val.replace('.', ',')}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="p-3 text-center text-emerald-400 font-mono font-bold text-xs whitespace-nowrap">
                             {getExpectedParturitionDate(row.pregnancy_status)}
