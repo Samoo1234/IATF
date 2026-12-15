@@ -14,6 +14,7 @@ import {
 } from '@/lib/db';
 import { getTodayDateString, formatDateBR, getDaysDifference } from '@/lib/dateUtils';
 import { useActiveFarm } from '@/context/FarmContext';
+import AgendaPushAlertButton from '@/components/AgendaPushAlertButton';
 import { 
   CheckCircle2, 
   RefreshCw, 
@@ -535,6 +536,9 @@ export default function AgendaPage() {
 
           {/* Controles de Navegação de Mês */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Botão de Alertas Push (Véspera dos Manejos) */}
+            <AgendaPushAlertButton onFeedback={showToast} />
+
             {/* Seletor de Fazenda */}
             <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
               <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />

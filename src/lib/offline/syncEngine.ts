@@ -405,6 +405,7 @@ class SyncEngine {
             category_id: (a.category_id as string) || undefined,
             property_id: (a.property_id as string) || undefined,
             organization_id: (a.organization_id as string) || orgId,
+            notes: (a.notes as string) || null,
             updated_at: (a.updated_at as string) || new Date().toISOString(),
           }))
         );
@@ -871,6 +872,7 @@ class SyncEngine {
     birth_date?: string | null;
     sex?: string;
     status?: string;
+    notes?: string | null;
   }): Promise<void> {
     const offlineAnimal: OfflineAnimal = {
       id: animal.id,
@@ -880,6 +882,7 @@ class SyncEngine {
       name: animal.tag_number,
       status: animal.status || 'active',
       reproductive_status: animal.reproductive_status || 'vazia',
+      notes: animal.notes || null,
       category: animal.category_id || undefined,
       breed: animal.breed_id || undefined,
       property_id: animal.property_id || undefined,
@@ -903,6 +906,7 @@ class SyncEngine {
       birth_date: animal.birth_date || null,
       sex: animal.sex || 'F',
       status: animal.status || 'active',
+      notes: animal.notes || null,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     }, animal.organization_id);

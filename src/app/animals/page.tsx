@@ -104,6 +104,7 @@ export default function AnimalsPage() {
     reproductive_status: 'vazia',
     birth_date: '',
     status: 'active',
+    notes: '',
   });
 
   const fetchAnimals = useCallback(
@@ -248,6 +249,7 @@ export default function AnimalsPage() {
       reproductive_status: 'vazia',
       birth_date: '',
       status: 'active',
+      notes: '',
     });
     setModalError(null);
     setShowModal(true);
@@ -270,6 +272,7 @@ export default function AnimalsPage() {
       reproductive_status: a.reproductive_status || 'vazia',
       birth_date: a.birth_date ? String(a.birth_date).split('T')[0] : '',
       status: a.status || 'active',
+      notes: a.notes || '',
     });
     setModalError(null);
     setShowModal(true);
@@ -297,6 +300,7 @@ export default function AnimalsPage() {
         reproductive_status: animalForm.reproductive_status,
         birth_date: animalForm.birth_date || null,
         status: animalForm.status,
+        notes: animalForm.notes.trim() || null,
       });
     } else {
       res = await createAnimal({
@@ -307,7 +311,9 @@ export default function AnimalsPage() {
         breed_id: animalForm.breed_id || undefined,
         category_id: animalForm.category_id || undefined,
         reproductive_status: animalForm.reproductive_status,
+        status: animalForm.status,
         birth_date: animalForm.birth_date || undefined,
+        notes: animalForm.notes.trim() || undefined,
       });
     }
 
@@ -390,7 +396,22 @@ export default function AnimalsPage() {
       ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
       : s === 'inseminada'
       ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+      : s === 'descarte'
+      ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+      : s === 'imatura'
+      ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
       : 'bg-slate-800 text-slate-400 border-slate-700';
+
+  const statusLabel = (s: string) =>
+    s === 'prenha'
+      ? 'Prenha'
+      : s === 'inseminada'
+      ? 'Inseminada'
+      : s === 'descarte'
+      ? 'Descarte'
+      : s === 'imatura'
+      ? 'Útero Infantil'
+      : 'Vazia';
 
   const selectedFarmObj = farms.find((f) => f.id === animalForm.farm_id);
   const availableProperties = selectedFarmObj?.properties || [];
@@ -617,7 +638,7 @@ export default function AnimalsPage() {
                   </div>
                 </div>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${statusColor(a.reproductive_status)}`}>
-                  {a.reproductive_status === 'prenha' ? 'Prenha' : a.reproductive_status === 'inseminada' ? 'Inseminada' : 'Vazia'}
+                  {statusLabel(a.reproductive_status)}
                 </span>
               </div>
               {a.farms?.name && (
@@ -732,7 +753,7 @@ export default function AnimalsPage() {
                     <div className="flex items-center space-x-2">
                       <h2 className="text-2xl font-bold text-white">Brinco {selectedAnimal.tag_number}</h2>
                       <span className={`text-xs font-semibold px-3 py-0.5 rounded-full border ${statusColor(selectedAnimal.reproductive_status)}`}>
-                        {selectedAnimal.reproductive_status === 'prenha' ? 'Prenha' : selectedAnimal.reproductive_status === 'inseminada' ? 'Inseminada' : 'Vazia'}
+                        {statusLabel(selectedAnimal.reproductive_status)}
                       </span>
                     </div>
                     <p className="text-xs text-slate-400 mt-1">
@@ -742,6 +763,11 @@ export default function AnimalsPage() {
                     {selectedAnimal.farms?.name && (
                       <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
                         <MapPin className="w-3 h-3" /> {selectedAnimal.farms.name} {selectedAnimal.properties?.name ? `— ${selectedAnimal.properties.name}` : ''}
+                      </p>
+                    )}
+                    {selectedAnimal.notes && (
+                      <p className="text-xs text-amber-300/90 mt-1.5 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1 inline-block">
+                        Obs: {selectedAnimal.notes}
                       </p>
                     )}
                   </div>
@@ -1026,6 +1052,8 @@ export default function AnimalsPage() {
                     <option value="vazia">Vazia (Apta para IATF)</option>
                     <option value="inseminada">Inseminada</option>
                     <option value="prenha">Prenha</option>
+                    <option value="descarte">Descarte</option>
+                    <option value="imatura">Útero Infantil (Novilha Imatura)</option>
                   </select>
                 </div>
 
@@ -1040,6 +1068,19 @@ export default function AnimalsPage() {
                     className="w-full bg-slate-950 border border-slate-700 text-white text-sm px-3 py-2.5 rounded-xl focus:outline-none focus:border-emerald-500"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Observação da Matriz (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Ex: Triagem D0, útero infantil, descarte por idade/casco, marca a fogo..."
+                  value={animalForm.notes}
+                  onChange={(e) => setAnimalForm((f) => ({ ...f, notes: e.target.value }))}
+                  className="w-full bg-slate-950 border border-slate-700 text-white text-sm px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 resize-none"
+                />
               </div>
 
               <div className="flex gap-3 pt-4 border-t border-slate-800">

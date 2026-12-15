@@ -868,6 +868,7 @@ export async function getAvailableAnimalsForLot(lotId: string, search?: string, 
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2309,6 +2310,7 @@ export interface Animal {
   category_id?: string | null;
   birth_date?: string | null;
   sex?: string;
+  notes?: string | null;
   breeds: { name: string } | null;
   animal_categories: { name: string } | null;
   properties: { name: string } | null;
@@ -2344,6 +2346,7 @@ export async function getAnimals(
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2402,6 +2405,7 @@ export async function getAnimals(
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2521,6 +2525,7 @@ export async function getAnimalsPaginated(params: {
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2603,6 +2608,7 @@ export async function getAnimalsPaginated(params: {
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2692,6 +2698,7 @@ export async function searchAnimals(query: string, farmId?: string): Promise<Ani
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2747,6 +2754,7 @@ export async function searchAnimals(query: string, farmId?: string): Promise<Ani
         birth_date: (a.birth_date as string) || null,
         sex: (a.sex as string) || 'F',
         status: (a.status as string) || 'active',
+        notes: (a.notes as string) || null,
         breeds: a.breed ? { name: String(a.breed) } : null,
         animal_categories: a.category ? { name: String(a.category) } : null,
         properties: null,
@@ -2766,9 +2774,13 @@ export async function createAnimal(animal: {
   breed_id?: string;
   category_id?: string;
   reproductive_status?: string;
+  status?: string;
   birth_date?: string;
+  notes?: string;
 }): Promise<{ success: boolean; error?: string }> {
   const cleanTag = animal.tag_number.trim();
+  const cleanNotes = animal.notes?.trim() || null;
+  const resolvedStatus = animal.status || 'active';
   const isOffline = isSystemOffline();
 
   if (isOffline) {
@@ -2806,7 +2818,8 @@ export async function createAnimal(animal: {
         reproductive_status: animal.reproductive_status || 'vazia',
         birth_date: animal.birth_date || null,
         sex: 'F',
-        status: 'active',
+        status: resolvedStatus,
+        notes: cleanNotes,
       });
 
       invalidateCache('animals');
@@ -2836,7 +2849,8 @@ export async function createAnimal(animal: {
     reproductive_status: animal.reproductive_status || 'vazia',
     birth_date: animal.birth_date || null,
     sex: 'F',
-    status: 'active',
+    status: resolvedStatus,
+    notes: cleanNotes,
   }).select('id').maybeSingle();
 
   if (error) {
@@ -2857,8 +2871,9 @@ export async function createAnimal(animal: {
       ear_tag: cleanTag,
       tag_number: cleanTag,
       name: cleanTag,
-      status: 'active',
+      status: resolvedStatus,
       reproductive_status: animal.reproductive_status || 'vazia',
+      notes: cleanNotes,
       category: animal.category_id || undefined,
       breed: animal.breed_id || undefined,
       property_id: animal.property_id || undefined,
@@ -2884,6 +2899,7 @@ export async function updateAnimal(
     reproductive_status?: string;
     birth_date?: string | null;
     status?: string;
+    notes?: string | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   const isOffline = isSystemOffline();
@@ -2904,6 +2920,7 @@ export async function updateAnimal(
           ...(updates.breed_id !== undefined ? { breed_id: updates.breed_id || undefined } : {}),
           ...(updates.category_id !== undefined ? { category_id: updates.category_id || undefined } : {}),
           ...(updates.property_id !== undefined ? { property_id: updates.property_id || undefined } : {}),
+          ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
           updated_at: new Date().toISOString(),
         });
       }
@@ -2918,6 +2935,7 @@ export async function updateAnimal(
         ...(updates.reproductive_status ? { reproductive_status: updates.reproductive_status } : {}),
         ...(updates.birth_date !== undefined ? { birth_date: updates.birth_date } : {}),
         ...(updates.status ? { status: updates.status } : {}),
+        ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
         updated_at: new Date().toISOString(),
       }, orgId || undefined);
 
@@ -2945,6 +2963,7 @@ export async function updateAnimal(
   if (updates.reproductive_status !== undefined) updatePayload.reproductive_status = updates.reproductive_status;
   if (updates.birth_date !== undefined) updatePayload.birth_date = updates.birth_date || null;
   if (updates.status !== undefined) updatePayload.status = updates.status;
+  if (updates.notes !== undefined) updatePayload.notes = updates.notes ? updates.notes.trim() : null;
 
   const { error } = await supabase
     .from('animals')
@@ -2971,6 +2990,7 @@ export async function updateAnimal(
         ...(cleanTag ? { ear_tag: cleanTag, tag_number: cleanTag, name: cleanTag } : {}),
         ...(updates.status ? { status: updates.status } : {}),
         ...(updates.reproductive_status ? { reproductive_status: updates.reproductive_status } : {}),
+        ...(updates.notes !== undefined ? { notes: updates.notes ? updates.notes.trim() : null } : {}),
         updated_at: new Date().toISOString(),
       });
     }

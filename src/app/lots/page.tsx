@@ -19,6 +19,7 @@ import {
   addAnimalsToLot,
   removeAnimalFromLot,
   getAvailableAnimalsForLot,
+  createAnimal,
   createAndAddAnimalToLot,
   getNextSuggestedLotCode,
   getBreeds,
@@ -446,6 +447,8 @@ export default function LotsPage() {
     notes: '',
   });
   const [addModalError, setAddModalError] = useState<string | null>(null);
+  const [addModalSuccess, setAddModalSuccess] = useState<string | null>(null);
+  const quickTagInputRef = useRef<HTMLInputElement>(null);
 
   // Feedback Toast
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -1005,33 +1008,65 @@ export default function LotsPage() {
       ) || properties.find((p) => p.farm_id === farmId);
 
     setAddModalError(null);
+    setAddModalSuccess(null);
     setSubmittingAdd(true);
-    const res = await createAndAddAnimalToLot(selectedLotId, {
-      farm_id: farmId,
-      property_id: matchedProp?.id,
-      tag_number: quickAnimal.tag_number.trim(),
-      rfid_number: quickAnimal.rfid_number.trim() || undefined,
-      breed_id: quickAnimal.breed_id || undefined,
-      category_id: quickAnimal.category_id || undefined,
-      reproductive_status: quickAnimal.reproductive_status || 'vazia',
-      notes: quickAnimal.notes.trim() || undefined,
-    });
+
+    const diagnosis = quickAnimal.reproductive_status || 'vazia';
+    const isEnteringLot = diagnosis === 'vazia';
+    const cleanTag = quickAnimal.tag_number.trim();
+    const cleanRfid = quickAnimal.rfid_number.trim() || undefined;
+    const cleanNotes = quickAnimal.notes.trim() || undefined;
+
+    const diagnosisLabels: Record<string, string> = {
+      vazia: 'Vazia',
+      prenha: 'Prenha',
+      descarte: 'Descarte',
+      imatura: 'Útero Infantil (Novilha Imatura)',
+    };
+
+    const res = isEnteringLot
+      ? await createAndAddAnimalToLot(selectedLotId, {
+          farm_id: farmId,
+          property_id: matchedProp?.id,
+          tag_number: cleanTag,
+          rfid_number: cleanRfid,
+          breed_id: quickAnimal.breed_id || undefined,
+          category_id: quickAnimal.category_id || undefined,
+          reproductive_status: 'vazia',
+          notes: cleanNotes,
+        })
+      : await createAnimal({
+          farm_id: farmId,
+          property_id: matchedProp?.id,
+          tag_number: cleanTag,
+          rfid_number: cleanRfid,
+          breed_id: quickAnimal.breed_id || undefined,
+          category_id: quickAnimal.category_id || undefined,
+          reproductive_status: diagnosis,
+          status: 'active',
+          notes: cleanNotes,
+        });
+
     setSubmittingAdd(false);
 
     if (res.success) {
       setAddModalError(null);
-      showToast(`Matriz Brinco ${quickAnimal.tag_number} cadastrada e adicionada ao lote!`);
-      const neloreBreed = breeds.find((b) => b.name.toLowerCase().includes('nelore'))?.id || breeds[0]?.id || '';
-      setQuickAnimal({
+      const successMsg = isEnteringLot
+        ? `Matriz Brinco ${cleanTag} (Vazia) cadastrada e adicionada ao lote!`
+        : `Matriz Brinco ${cleanTag} (${diagnosisLabels[diagnosis] || diagnosis}) salva no Cadastro de Rebanho (não inserida no lote).`;
+      setAddModalSuccess(successMsg);
+      showToast(successMsg);
+      setQuickAnimal((prev) => ({
+        ...prev,
         tag_number: '',
         rfid_number: '',
-        breed_id: neloreBreed,
-        category_id: categories[0]?.id || '',
         reproductive_status: 'vazia',
         notes: '',
-      });
-      setShowAddModal(false);
-      await Promise.all([handleSelectLot(selectedLotId), loadLots()]);
+      }));
+      setTimeout(() => quickTagInputRef.current?.focus(), 50);
+      if (isEnteringLot) {
+        await Promise.all([handleSelectLot(selectedLotId), loadLots()]);
+      }
     } else {
       const errMsg = res.error || 'Erro ao cadastrar matriz.';
       setAddModalError(errMsg);
@@ -1655,10 +1690,14 @@ export default function LotsPage() {
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-800 grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="pt-2 border-t border-slate-800 grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-center text-xs">
                   <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
                     <span className="text-slate-500 text-[10px] block">MATRIZES</span>
                     <span className="font-bold text-slate-200">{lot.worked_qty}</span>
+                  </div>
+                  <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+                    <span className="text-slate-500 text-[10px] block">INSEMINADAS</span>
+                    <span className="font-bold text-sky-400">{lot.inseminated_qty}</span>
                   </div>
                   <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
                     <span className="text-slate-500 text-[10px] block">PRENHAS</span>
@@ -1667,6 +1706,12 @@ export default function LotsPage() {
                   <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
                     <span className="text-slate-500 text-[10px] block">VAZIAS</span>
                     <span className="font-bold text-slate-400">{lot.empty_count}</span>
+                  </div>
+                  <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800 col-span-2 sm:col-span-1">
+                    <span className="text-slate-500 text-[10px] block">TAXA PRENHEZ</span>
+                    <span className="font-bold text-emerald-400">
+                      {lot.pregnancy_rate.toFixed(1).replace('.', ',')}%
+                    </span>
                   </div>
                 </div>
 
@@ -1790,12 +1835,13 @@ export default function LotsPage() {
             </div>
 
             {/* Metrics */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center text-xs">
               {[
                 { label: 'MATRIZES NO LOTE', value: selectedLot.worked_qty, color: 'text-white' },
+                { label: 'INSEMINADAS', value: selectedLot.inseminated_qty, color: 'text-sky-400' },
                 { label: 'PRENHAS', value: selectedLot.pregnancies, color: 'text-emerald-400' },
                 { label: 'VAZIAS', value: selectedLot.empty_count, color: 'text-slate-400' },
-                { label: 'TAXA PRENHEZ', value: `${selectedLot.pregnancy_rate.toFixed(1)}%`, color: 'text-emerald-400' },
+                { label: 'TAXA PRENHEZ', value: `${selectedLot.pregnancy_rate.toFixed(1).replace('.', ',')}%`, color: 'text-emerald-400' },
               ].map((m) => (
                 <div key={m.label} className="bg-slate-950 p-3 rounded-xl border border-slate-800">
                   <span className="text-slate-400 block text-[10px]">{m.label}</span>
@@ -2696,6 +2742,7 @@ export default function LotsPage() {
                       Número do Brinco *
                     </label>
                     <input
+                      ref={quickTagInputRef}
                       required
                       type="text"
                       placeholder="Ex: 1045, A201"
@@ -2757,6 +2804,22 @@ export default function LotsPage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 mb-1">
+                    Diagnóstico (Triagem) *
+                  </label>
+                  <select
+                    value={quickAnimal.reproductive_status}
+                    onChange={(e) => setQuickAnimal((q) => ({ ...q, reproductive_status: e.target.value }))}
+                    className="w-full bg-slate-950 border border-slate-700 text-white text-xs px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    <option value="vazia">Vazia — Apta para IATF (entra no Lote)</option>
+                    <option value="prenha">Prenha — Enviar apenas ao Cadastro de Rebanho</option>
+                    <option value="descarte">Descarte — Enviar apenas ao Cadastro de Rebanho</option>
+                    <option value="imatura">Útero Infantil (Novilha Imatura) — Enviar apenas ao Cadastro de Rebanho</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">
                     Observação da Matriz (Opcional)
                   </label>
                   <textarea
@@ -2768,38 +2831,72 @@ export default function LotsPage() {
                   />
                 </div>
 
-                <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 text-[11px] text-slate-400 space-y-1">
-                  <p className="flex items-center gap-1.5 font-semibold text-slate-300">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                    Vinculação Direta ao Lote
-                  </p>
-                  <p>
-                    A nova matriz será cadastrada no banco de dados e adicionada automaticamente ao lote{' '}
-                    <strong className="text-white font-mono">{selectedLot.code}</strong> (
-                    {selectedLot.property_name}).
-                  </p>
-                </div>
+                {addModalSuccess && (
+                  <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-3 py-2 rounded-xl text-[11px] flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{addModalSuccess}</span>
+                  </div>
+                )}
+
+                {(quickAnimal.reproductive_status || 'vazia') === 'vazia' ? (
+                  <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 text-[11px] text-slate-400 space-y-1">
+                    <p className="flex items-center gap-1.5 font-semibold text-slate-300">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                      Vinculação Direta ao Lote
+                    </p>
+                    <p>
+                      A nova matriz será cadastrada no banco de dados e adicionada automaticamente ao lote{' '}
+                      <strong className="text-white font-mono">{selectedLot.code}</strong> (
+                      {selectedLot.property_name}). O formulário continuará aberto para a próxima matriz.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-amber-500/10 p-3 rounded-xl border border-amber-500/30 text-[11px] text-amber-200/90 space-y-1">
+                    <p className="flex items-center gap-1.5 font-semibold text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
+                      Cadastro Apenas no Rebanho (Fora do Lote)
+                    </p>
+                    <p>
+                      Com esse diagnóstico, a matriz será registrada no{' '}
+                      <strong className="text-white">Cadastro de Rebanho</strong> e{' '}
+                      <strong className="text-amber-300">não entrará</strong> no lote{' '}
+                      <strong className="text-white font-mono">{selectedLot.code}</strong>. O formulário continuará aberto para a próxima matriz.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
                   <button
                     type="button"
-                    onClick={() => setShowAddModal(false)}
+                    onClick={() => {
+                      setAddModalSuccess(null);
+                      setAddModalError(null);
+                      setShowAddModal(false);
+                    }}
                     className="px-4 py-2 rounded-xl border border-slate-700 text-xs text-slate-400 hover:text-white transition-all cursor-pointer"
                   >
-                    Cancelar
+                    Fechar
                   </button>
                   <button
                     type="submit"
                     disabled={submittingAdd || !quickAnimal.tag_number.trim()}
-                    className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all flex items-center gap-1.5 shadow-md glow-emerald cursor-pointer"
+                    className={`${
+                      (quickAnimal.reproductive_status || 'vazia') === 'vazia'
+                        ? 'bg-emerald-600 hover:bg-emerald-500 glow-emerald'
+                        : 'bg-amber-500 hover:bg-amber-400'
+                    } disabled:opacity-50 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all flex items-center gap-1.5 shadow-md cursor-pointer`}
                   >
                     {submittingAdd ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Cadastrando...
                       </>
-                    ) : (
+                    ) : (quickAnimal.reproductive_status || 'vazia') === 'vazia' ? (
                       <>
                         <Plus className="w-3.5 h-3.5" /> Cadastrar e Adicionar ao Lote
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" /> Cadastrar no Rebanho
                       </>
                     )}
                   </button>
