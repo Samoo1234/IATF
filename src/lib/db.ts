@@ -572,8 +572,49 @@ export interface LotAnimal {
     animal_categories: { name: string } | null;
     properties: { name: string } | null;
   } | null;
-  bulls: { name: string } | null;
+  bulls: { name: string; breeds?: { name: string } | null } | null;
   semen_batches: { batch_number: string } | null;
+}
+
+async function enrichOfflineLotAnimalsWithBullBreeds(
+  offlineAnimals: import('./offline/offlineDb').OfflineLotAnimal[]
+): Promise<LotAnimal[]> {
+  const needsEnrich = offlineAnimals.some((la) => {
+    const bullId = la.bull_id as string | undefined;
+    const bullsObj = la.bulls as { name: string; breeds?: { name: string } | null } | null | undefined;
+    return Boolean(bullId && (!bullsObj || !bullsObj.breeds));
+  });
+
+  if (!needsEnrich) {
+    return offlineAnimals as unknown as LotAnimal[];
+  }
+
+  try {
+    const offlineBulls = await offlineDb.bulls.toArray();
+    const bullMap = new Map(offlineBulls.map((b) => [b.id, b]));
+    return offlineAnimals.map((la) => {
+      const bullId = la.bull_id as string | undefined;
+      const bullsObj = la.bulls as { name: string; breeds?: { name: string } | null } | null | undefined;
+      if (!bullId || (bullsObj && bullsObj.breeds)) {
+        return la as unknown as LotAnimal;
+      }
+      const bull = bullMap.get(bullId);
+      if (!bull) return la as unknown as LotAnimal;
+      const bullBreeds =
+        (bull.breeds as { name: string } | null | undefined) ||
+        (bull.breed ? { name: String(bull.breed) } : null);
+      return {
+        ...la,
+        bulls: {
+          ...(bullsObj || { name: bull.name }),
+          name: bullsObj?.name || bull.name,
+          breeds: bullBreeds,
+        },
+      } as unknown as LotAnimal;
+    });
+  } catch {
+    return offlineAnimals as unknown as LotAnimal[];
+  }
 }
 
 export async function getLotAnimals(lotId: string, forceRefresh = false): Promise<LotAnimal[]> {
@@ -584,7 +625,7 @@ export async function getLotAnimals(lotId: string, forceRefresh = false): Promis
         .where('lot_id')
         .equals(lotId)
         .toArray();
-      return offlineAnimals as unknown as LotAnimal[];
+      return await enrichOfflineLotAnimalsWithBullBreeds(offlineAnimals);
     } catch (e) {
       console.warn('Falha ao carregar animais do lote offline:', e);
       return [];
@@ -603,7 +644,7 @@ export async function getLotAnimals(lotId: string, forceRefresh = false): Promis
     .select(`
       *,
       animals (tag_number, reproductive_status, breeds(name), animal_categories(name), properties(name)),
-      bulls (name),
+      bulls (name, breeds(name)),
       semen_batches (batch_number)
     `)
     .eq('lot_id', lotId)
@@ -617,7 +658,7 @@ export async function getLotAnimals(lotId: string, forceRefresh = false): Promis
         .equals(lotId)
         .toArray();
       if (offlineAnimals.length > 0) {
-        return offlineAnimals as unknown as LotAnimal[];
+        return await enrichOfflineLotAnimalsWithBullBreeds(offlineAnimals);
       }
     } catch {
       // ignore
@@ -9184,7 +9225,15 @@ export async function executeBatchLotManagementIA(params: {
           semen_batch_id: batchId || undefined,
           inseminator_name: inseminator || undefined,
           ecc_ia: ecc || undefined,
-          bulls: bullObj ? { id: bullObj.id, name: bullObj.name } : undefined,
+          bulls: bullObj
+            ? {
+                id: bullObj.id,
+                name: bullObj.name,
+                breeds:
+                  (bullObj.breeds as { name: string } | null) ||
+                  (bullObj.breed ? { name: bullObj.breed } : null),
+              }
+            : undefined,
           semen_batches: batchObj ? { id: batchObj.id, batch_number: batchObj.batch_number } : undefined,
           notes: item.notes || null,
           updated_at: todayIso,

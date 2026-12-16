@@ -200,7 +200,7 @@ export default function FichaRelatorioFinalView({
           category: a.animals?.animal_categories?.name || 'MULTÍPARA',
           property: a.animals?.properties?.name || 'SEDE',
           bullName: a.bulls?.name || 'Rep. Touro',
-          breed: a.animals?.breeds?.name || 'N.E',
+          breed: a.bulls?.breeds?.name || 'N.E',
           iaDate: currentLotIaDate,
           diagnostico: isPrenha ? 'PRENHA' : isVazia ? 'Não Prenha ' : 'Pendente',
           dgDate: currentLotDgDate,
@@ -477,7 +477,7 @@ export default function FichaRelatorioFinalView({
                       {a.bulls?.name || 'Rep. Touro'}
                     </td>
                     <td className="border border-black py-1 px-1 text-center font-bold uppercase">
-                      {a.animals?.breeds?.name || 'N.E'}
+                      {a.bulls?.breeds?.name || 'N.E'}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold">
                       {currentLotIaDate}
