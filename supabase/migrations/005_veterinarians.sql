@@ -35,4 +35,7 @@ SELECT
     true
 WHERE NOT EXISTS (
     SELECT 1 FROM veterinarians WHERE organization_id = '11111111-1111-1111-1111-111111111111'::uuid
+)
+AND EXISTS (
+    SELECT 1 FROM organizations WHERE id = '11111111-1111-1111-1111-111111111111'::uuid
 );

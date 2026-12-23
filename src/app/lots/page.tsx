@@ -657,10 +657,18 @@ export default function LotsPage() {
     }
   }
 
-  // Marcar ou desmarcar uma etapa (D0, D7/D8/D9, IA, DG) para uma matriz individual
+  // Marcar ou desmarcar uma etapa (D0, D7/D8/D9, IA; DG exige resultado explícito no modal)
   const handleToggleAnimalStepCheck = async (animalId: string, stepCode: string, checked: boolean) => {
     if (!selectedLotId) return;
     const upper = stepCode.toUpperCase();
+
+    if (upper === 'DG' || upper === 'DG1' || upper === 'DG2') {
+      showToast('Diagnóstico de Gestação exige resultado explícito (Prenha ou Vazia) por matriz.');
+      setBatchModalStep('DG');
+      setBatchModalOpen(true);
+      return;
+    }
+
     const lotObj = lots.find((l) => l.id === selectedLotId);
 
     // Fixar fase atual para não pular de aba automaticamente ao concluir a última matriz
@@ -675,23 +683,7 @@ export default function LotsPage() {
     const nextCheckedCount = lotAnimals.filter((la) => Boolean(nextMap[la.animal_id]?.[upper])).length;
     setStepChecks(nextMap);
 
-    if (upper === 'DG' || upper === 'DG1') {
-      const baseIaDate = lotObj?.ia_planned_date || getTodayDateString();
-      const expectedParturition = checked ? addDaysToDateString(baseIaDate, 295) : null;
-      setLotAnimals((prev) =>
-        prev.map((la) =>
-          la.animal_id === animalId
-            ? {
-                ...la,
-                pregnancy_status: checked ? 'prenha' : 'pendente',
-                expected_parturition_date: expectedParturition,
-              }
-            : la
-        )
-      );
-    }
-
-    await toggleLotAnimalStepCheck({
+    const res = await toggleLotAnimalStepCheck({
       lotId: selectedLotId,
       stepCode: upper,
       animalIds: [animalId],
@@ -701,13 +693,24 @@ export default function LotsPage() {
       executionDate: getTodayDateString(),
       responsibleName: lotObj?.responsible_name || null,
     });
+    if (!res.success && res.error) {
+      showToast(res.error);
+    }
     loadLots();
   };
 
-  // Marcar ou desmarcar todas as matrizes do lote em uma etapa (ex: checkbox do cabeçalho da coluna)
+  // Marcar ou desmarcar todas as matrizes do lote em uma etapa (DG nunca marca prenhez em massa)
   const handleToggleAllStepCheck = async (stepCode: string, forceChecked?: boolean) => {
     if (!selectedLotId || lotAnimals.length === 0) return;
     const upper = stepCode.toUpperCase();
+
+    if (upper === 'DG' || upper === 'DG1' || upper === 'DG2') {
+      showToast('Não é permitido marcar DG em massa. Informe Prenha ou Vazia por matriz.');
+      setBatchModalStep('DG');
+      setBatchModalOpen(true);
+      return;
+    }
+
     const lotObj = lots.find((l) => l.id === selectedLotId);
     const allAnimalIds = lotAnimals.map((la) => la.animal_id);
     const currentlyAllChecked = lotAnimals.every((la) => Boolean(stepChecks[la.animal_id]?.[upper]));
@@ -719,25 +722,13 @@ export default function LotsPage() {
     }
     setStepChecks(nextMap);
 
-    if (upper === 'DG' || upper === 'DG1') {
-      const baseIaDate = lotObj?.ia_planned_date || getTodayDateString();
-      const expectedParturition = targetChecked ? addDaysToDateString(baseIaDate, 295) : null;
-      setLotAnimals((prev) =>
-        prev.map((la) => ({
-          ...la,
-          pregnancy_status: targetChecked ? 'prenha' : 'pendente',
-          expected_parturition_date: expectedParturition,
-        }))
-      );
-    }
-
     showToast(
       targetChecked
         ? `Todas as ${lotAnimals.length} matrizes marcadas na etapa ${upper}!`
         : `Etapa ${upper} desmarcada para todas as matrizes.`
     );
 
-    await toggleLotAnimalStepCheck({
+    const res = await toggleLotAnimalStepCheck({
       lotId: selectedLotId,
       stepCode: upper,
       animalIds: allAnimalIds,
@@ -747,6 +738,9 @@ export default function LotsPage() {
       executionDate: getTodayDateString(),
       responsibleName: lotObj?.responsible_name || null,
     });
+    if (!res.success && res.error) {
+      showToast(res.error);
+    }
     loadLots();
   };
 

@@ -15,8 +15,7 @@ DECLARE
         'iatf_lots',
         'iatf_lot_animals',
         'management_events',
-        'input_losses',
-        'inseminator_scores'
+        'input_losses'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tables

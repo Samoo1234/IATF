@@ -1,5 +1,5 @@
 import { createClient } from './supabase/client';
-import { offlineDb, type OfflineLotAnimal } from './offline/offlineDb';
+import { offlineDb, setOfflineDbScope, type OfflineLotAnimal } from './offline/offlineDb';
 import { syncEngine } from './offline/syncEngine';
 import { getTodayDateString, addDaysToDateString, getDaysDifference, compareLotCodes } from './dateUtils';
 
@@ -172,7 +172,15 @@ export async function getCurrentOrgId(): Promise<string | null> {
       cachedOrgId = member.organization_id;
       cachedOrgIdTimestamp = now;
       if (typeof window !== 'undefined' && cachedOrgId) {
+        const prevUserId = localStorage.getItem('iatf_last_user_id');
+        if (prevUserId && prevUserId !== user.id) {
+          Object.keys(localStorage)
+            .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed')
+            .forEach((k) => localStorage.removeItem(k));
+        }
+        localStorage.setItem('iatf_last_user_id', user.id);
         localStorage.setItem('iatf_current_org_id', cachedOrgId);
+        setOfflineDbScope(user.id, cachedOrgId);
       }
       return cachedOrgId;
     }
@@ -187,7 +195,9 @@ export async function getCurrentOrgId(): Promise<string | null> {
       cachedOrgId = orgs[0].id;
       cachedOrgIdTimestamp = now;
       if (typeof window !== 'undefined' && cachedOrgId) {
+        localStorage.setItem('iatf_last_user_id', user.id);
         localStorage.setItem('iatf_current_org_id', cachedOrgId);
+        setOfflineDbScope(user.id, cachedOrgId);
       }
       return cachedOrgId;
     }
@@ -10026,8 +10036,14 @@ export async function toggleLotAnimalStepCheck(params: {
   checkedCountInStep?: number;
   executionDate?: string;
   responsibleName?: string | null;
-}): Promise<{ success: boolean }> {
+}): Promise<{ success: boolean; error?: string }> {
   const upperStep = params.stepCode.toUpperCase();
+  if (upperStep === 'DG' || upperStep === 'DG1' || upperStep === 'DG2') {
+    return {
+      success: false,
+      error: 'Diagnóstico de Gestação exige resultado explícito (Prenha ou Vazia) por matriz.',
+    };
+  }
   const execDate = params.executionDate || getTodayDateString();
   const todayIso = new Date().toISOString();
 

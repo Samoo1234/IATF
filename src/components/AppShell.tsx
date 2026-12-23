@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
 import { createClient } from '@/lib/supabase/client';
+import { clearTenantCache, clearFarmsCache } from '@/lib/db';
+import { setOfflineDbScope, resetOfflineDbScope } from '@/lib/offline/offlineDb';
 import { FarmProvider } from '@/context/FarmContext';
 import { SeasonProvider } from '@/context/SeasonContext';
 
@@ -54,11 +56,23 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               sessionStorage.removeItem('iatf_tab_session');
               localStorage.removeItem('iatf_offline_session_active');
             }
+            resetOfflineDbScope();
             await supabase.auth.signOut();
             router.push('/login');
             return;
           }
         } else if (typeof window !== 'undefined') {
+          const prevUserId = localStorage.getItem('iatf_last_user_id');
+          if (prevUserId && prevUserId !== session.user.id) {
+            clearTenantCache();
+            clearFarmsCache();
+            Object.keys(localStorage)
+              .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed')
+              .forEach((k) => localStorage.removeItem(k));
+          }
+          localStorage.setItem('iatf_last_user_id', session.user.id);
+          const currentOrgId = localStorage.getItem('iatf_current_org_id');
+          setOfflineDbScope(session.user.id, currentOrgId);
           sessionStorage.setItem('iatf_tab_session', 'active');
           localStorage.setItem('iatf_offline_session_active', 'true');
         }

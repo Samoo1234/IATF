@@ -1,0 +1,230 @@
+# Relatório — IATF Fase 0: Contenção, Baseline e Verdade Reproduzível
+
+- **Fase:** Fase 0 — Contenção, Baseline e Verdade Reproduzível
+- **Branch Git:** `staging`
+- **Commit inicial:** `2729f3fea2cb9623b7f17ff5a386240bd5718f24` (`2729f3f`)
+- **Commit final:** *(será preenchido no commit logo após a gravação deste arquivo; consulte `git log -1` na branch `staging`)*
+- **Data:** `2026-12-23`
+- **Ambiente de banco usado:** Supabase staging **`jqdfurmccmshsilwldnh`** (`us-west-2`, PostgreSQL `17.12.0.012`), inicialmente **100% vazio** (`list_tables(public) = []`).
+- **Preview Vercel:** `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app` (protegido por login Vercel).
+- **Confirmação explícita sobre produção:** **PRODUÇÃO NÃO FOI TOCADA.** O servidor MCP Supabase está apontado exclusivamente para o projeto staging `jqdfurmccmshsilwldnh` (confirmado via `list_projects`). Nenhum comando de escrita, migration, leitura ativa ou promoção de deploy foi executado contra produção (`skjllqqdhtbrwspwxgqe`). **Aviso operacional:** `f:\IATF\.env.local` local ainda aponta para `skjllqqdhtbrwspwxgqe.supabase.co` e **não** foi lido nem executado nesta fase (nem `npm run dev` foi rodado).
+- **Veredito honesto:** **`PARCIAL`**
+  - *Por que não `PASS` completo?* Porque, embora todo o schema staging (`001`–`020`) tenha subido limpo, todas as contenções de código e banco tenham sido aplicadas e **18/18 testes SQL de aceitação** tenham passado no staging, **4 itens permanecem `NOT EXECUTED`** por limites do ambiente/acesso desta sessão:
+    1. Extração literal do corpo SQL das triggers/funções de produção (`trg_handle_semen_batch_usage`, `trg_calculate_expected_parturition`) e conferência literal de `\d public.input_losses` (produção não está conectada no MCP; não foi inventado corpo de trigger).
+    2. `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (sem privilégio de superuser no Supabase Cloud; apenas role `postgres` pôde ser corrigida).
+    3. Testes E2E interativos em navegador no Preview Vercel (logout com fila pendente, toque em DG, D0/D9 subconjunto e troca de login), pois o Preview exige login Vercel e `.env.local` aponta para produção.
+    4. Configuração de Auth Redirect URLs no painel Supabase staging e teste de rollback destrutivo da migration `020` (sem acesso ao painel Auth via MCP).
+
+---
+
+## 1. Inventário e Aplicação Ordenada das Migrations no Staging Vazio (`jqdfurmccmshsilwldnh`)
+
+- **Backup/exportação pré-mudança do staging:** O projeto `jqdfurmccmshsilwldnh` nasceu vazio (`0` tabelas em `public`, sem dados). Nenhuma exportação de dados foi necessária.
+- **Estado pós-aplicação:** Todas as **21 migrations** (`001`–`009`, `009b`, `010`–`020`) aplicadas em ordem via `apply_migration`, sem pular nenhuma migration quebrada em silêncio.
+
+| Ordem | Arquivo / Migration | Status | Erro Original / Drift em Banco Vazio | Correção Versionada na Branch `staging` |
+|---|---|---|---|---|
+| 1 | `001_initial_schema.sql` | `APPLIED` | Nenhum | — |
+| 2 | `002_fix_rls_dev_policies.sql` | `FIXED -> APPLIED` | Referenciava tabela morta `'inseminator_scores'` (item 3) | Removida `'inseminator_scores'` do array `tables` |
+| 3 | `003_add_farm_id_to_lot_stats.sql` | `FIXED -> APPLIED` | `lot_stats` referencia `l.responsible_name`, ausente em `001` | Adicionado `ALTER TABLE public.iatf_lots ADD COLUMN IF NOT EXISTS responsible_name VARCHAR(255);` |
+| 4 | `004_reproductive_seasons_mgmt.sql` | `FIXED -> APPLIED` | `INSERT` dev usava `organization_id` hardcoded `'11111111-...'` (FK inexistente em banco vazio) | Guardado com `AND EXISTS (SELECT 1 FROM organizations WHERE id = '11111111-...')` |
+| 5 | `005_veterinarians.sql` | `FIXED -> APPLIED` | `INSERT` dev usava `organization_id` hardcoded `'11111111-...'` (FK inexistente em banco vazio) | Guardado com `AND EXISTS (SELECT 1 FROM organizations WHERE id = '11111111-...')` |
+| 6 | `006_animal_managements.sql` | `APPLIED` | Nenhum | — |
+| 7 | `007_genetic_inventory_module.sql` | `APPLIED` | Nenhum (enviado sem comentários/linhas em branco para respeitar limite de payload MCP; lógica SQL idêntica) | — |
+| 8 | `008_team_and_farm_freeze.sql` | `APPLIED` | Nenhum | — |
+| 9 | `009_decouple_agenda_from_lots.sql` | `APPLIED` | Nenhum | — |
+| 10 | `009b_create_input_losses_baseline.sql` | `NEW -> APPLIED` | `010` falha em banco vazio porque `input_losses` não existia em nenhuma migration do Git | Criada baseline mínima baseada em `010`, `AUDIT-FINAL.md` e `db.ts` (`deleteLot`); **conferir contra produção** |
+| 11 | `010_fix_dashboard_metrics_and_lot_stats.sql` | `APPLIED` | Dependia de `009b` (`input_losses`) e `003` (`responsible_name`) | Aplicada após `009b` |
+| 12 | `011_clean_registries_and_active_season.sql` | `FIXED -> APPLIED` | `DO` block inseria/atualizava UUID específico `'5dc2196a-cafe-4bcc-a367-8416ad85fb67'` | Guardado com `IF NOT EXISTS (SELECT 1 FROM public.organizations WHERE id = v_org_id) THEN RETURN; END IF;` |
+| 13 | `012_security_rls_rbac_hardening.sql` | `APPLIED` | Nenhum (já havia sido alinhada para nomes reais da `007` e `input_losses`) | — |
+| 14 | `013_data_integrity_and_main_farm_flag.sql` | `APPLIED` | Nenhum | — |
+| 15 | `014_performance_indexes_and_rls_initplan.sql` | `APPLIED` | Nenhum | — |
+| 16 | `015_genetic_rpcs_tenant_security.sql` | `APPLIED` | Nenhum (enviado sem comentários/linhas em branco para limite MCP; lógica SQL idêntica) | — |
+| 17 | `016_offline_sync_rpcs.sql` | `APPLIED` | Nenhum | — |
+| 18 | `017_fix_genetic_balances_on_conflict.sql` | `APPLIED` | Nenhum | — |
+| 19 | `018_add_notes_to_animals.sql` | `APPLIED` | Nenhum | — |
+| 20 | `019_push_subscriptions.sql` | `APPLIED` | Policies criadas em `{public}` sem validar `organization_id`/membership (corrigido em `020`) | Corrigido pela migration `020` |
+| 21 | `020_phase0_security_hardening_and_baseline.sql` | `NEW -> APPLIED` | Hardening completo Fase 0 (grants, default privileges `postgres`, remoção de `{public}`, ledger/saldo/auditoria somente RPC, `push_subscriptions`, helper `has_org_role`, `assert_org_farm_access`) | Nova migration versionada |
+
+*(Nota: `ROLLBACK_012_014.sql` não é migration sequencial e não foi aplicada.)*
+
+---
+
+## 2. Inventário de Schema, Drift e Destino de Objetos
+
+Comparação entre o staging recém-construído (`jqdfurmccmshsilwldnh`) e a verdade auditada de produção (`AUDIT-FINAL.md` / `RELATORIO-AUDITORIA-INDEPENDENTE.md` / `PROD-PRE-MIGRATION-SNAPSHOT.md`):
+
+- **Tabelas em `public` no staging:** **30 tabelas**, todas com `relrowsecurity = true` (`rls_enabled = true`).
+- **Views em `public` no staging:** `lot_stats` e `organization_metrics` (ambas com `security_invoker = true`, somente `SELECT` para `authenticated`, zero privilégio para `anon`).
+- **Funções `SECURITY DEFINER` em `public`:** 14 funções, todas com `search_path = public, pg_temp`, `anon_exec = false` (`assert_org_farm_access`, `fn_increment_semen_batch_used`, `fn_process_genetic_adjustment`, `fn_process_genetic_inbound`, `fn_process_genetic_outbound`, `fn_process_genetic_reversal`, `fn_process_genetic_transfer`, `fn_process_genetic_usage_iatf`, `fn_record_nitrogen_measurement`, `freeze_farm`, `get_user_org_ids`, `handle_new_user_onboarding` com `auth_exec = false`, `has_org_role`, `is_org_admin`, `unfreeze_farm`). *(Nota: `has_org_role` foi adicionada em `020`, totalizando 15 funções.)*
+- **Triggers atuais no staging:** apenas `auth.users -> on_auth_user_created -> handle_new_user_onboarding()`.
+- **Policies `{public}` / duplicadas:** **0** após migration `020`.
+- **Privilégios `anon` em tabelas/views/sequências/funções de `public`:** **0** após migration `020`.
+- **Privilégios `TRUNCATE`, `TRIGGER`, `REFERENCES` para `authenticated`:** **0** em todas as 30 tabelas e 2 views após migration `020`.
+
+### Tabela de Drift e Destino
+
+| Objeto | Estado em Produção (Auditoria) | Estado no Staging | Destino na Fase 0 |
+|---|---|---|---|
+| `public.input_losses` | Existe sem migration criadora | Criada via `009b_create_input_losses_baseline.sql` (com RLS multi-tenant via `012`) | **Versionada baseline mínima** — **Ação humana pendente:** conferir DDL literal em produção antes de promover |
+| `public.inseminator_scores` | Não existe em produção | Não existe; zero ocorrências em `src/` | **Referência morta removida** de `002_fix_rls_dev_policies.sql` |
+| `iatf_lots.responsible_name` | Existe no live, ausente em `001` | Adicionada via `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` em `003` | **Versionada** na migration `003` |
+| `trg_handle_semen_batch_usage` e função legada | Existem em produção (baixa/devolve legado por vínculo sem provar IA nem conferir saldo/org/fazenda) | **Ausente** (sem corpo literal no Git/auditoria) | **`NOT EXECUTED` (não inventada)** — conforme Regra 2, não recriamos definição inventada; **extrair de produção** com o SQL abaixo |
+| `trg_calculate_expected_parturition` e função | Existem em produção | **Ausente** (sem corpo literal no Git/auditoria) | **`NOT EXECUTED` (não inventada)** — **extrair de produção** com o SQL abaixo |
+| `public.push_subscriptions` | `anon` com privilégios completos; policies sem checar org/membership | Revogado `anon` e `TRUNCATE/TRIGGER/REFERENCES`; policies exigem `auth.uid() = user_id AND organization_id IN (SELECT get_user_org_ids())` | **Corrigido no staging** via `020` |
+| `genetic_inventory_movements`, `genetic_inventory_balances`, `genetic_audit_logs` | Membro comum com escrita ampla | `INSERT/UPDATE/DELETE` revogados de `authenticated`; somente `SELECT` via PostgREST (audit logs restrito a `admin`/`veterinarian`); escrita só via RPC | **Corrigido no staging** via `020` |
+| `pg_default_acl` (`postgres` vs `supabase_admin`) | Defaults abertos para `anon` e `authenticated` | `postgres` corrigido (`anon` removido; `Dxt` removido de `authenticated`). `supabase_admin` **inalterado** (sem privilégio superuser) | **Parcial** — objetos criados pela role `postgres` nascem seguros; `supabase_admin` é gerenciado pela plataforma Supabase Cloud |
+| Dois livros de sêmen (`semen_batches` × `genetic_inventory_*`) | Divergentes (405 doses, 4 partidas negativas) | Ambos preservados sem reescrita de saldo | **Fora de escopo da Fase 0** — nenhuma escrita nova nem terceiro saldo criado |
+
+### Comandos SQL somente leitura para o Samoel extrair o drift literal de produção
+
+```sql
+-- 1) Definição exata de input_losses (colunas, tipos, defaults, nullability)
+SELECT column_name, data_type, character_maximum_length, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'input_losses'
+ORDER BY ordinal_position;
+
+-- 2) Triggers legadas e suas funções reais
+SELECT tg.tgname, c.relname AS table_name, pg_get_triggerdef(tg.oid) AS trigger_def,
+       p.proname AS func_name, pg_get_functiondef(p.oid) AS func_def
+FROM pg_trigger tg
+JOIN pg_class c ON c.oid = tg.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_proc p ON p.oid = tg.tgfoid
+WHERE n.nspname = 'public'
+  AND NOT tg.tgisinternal
+ORDER BY c.relname, tg.tgname;
+```
+
+---
+
+## 3. Achados Tratados por ID
+
+| ID (Prompt) | Descrição | Status Fase 0 | Onde foi imposto |
+|---|---|---|---|
+| **C08** | `anon` com privilégios em tabelas de negócio e `push_subscriptions` | **Contido no staging** | Banco (`020`): `REVOKE ALL ... FROM PUBLIC, anon` + `ALTER DEFAULT PRIVILEGES` (`postgres`) |
+| **C09** | `authenticated` com `TRUNCATE`, `TRIGGER`, `REFERENCES` em 32 tabelas | **Contido no staging** | Banco (`020`): `REVOKE TRUNCATE, TRIGGER, REFERENCES` + default privileges (`postgres`) |
+| **C10** | Escrita direta de membro comum em ledger, saldo e auditoria genéticos | **Contido no staging** | Banco (`020`): `REVOKE INSERT, UPDATE, DELETE` + policies apenas `FOR SELECT` + RPCs `SECURITY DEFINER` com `has_org_role` |
+| **A06** | `push_subscriptions` sem checar org/membership ativa | **Contido no staging** | Banco (`020`): policies `TO authenticated` exigindo `auth.uid() = user_id AND organization_id IN (SELECT get_user_org_ids())` |
+| **A08** | Policies `{public}` / duplicadas e drift de migrations (`input_losses`, `inseminator_scores`, `responsible_name`) | **Parcial** | Banco (`020`) removeu todas as `{public}`/duplicadas; `002`, `003`, `004`, `005`, `009b`, `011` corrigidas. Triggers de produção aguardam extração literal |
+| **A18** | Cache offline compartilhado entre usuários/organizações no mesmo aparelho | **Contido no código** | Cliente (`offlineDb.ts`, `AppShell.tsx`, `db.ts`): IndexedDB com nome escopado `IATF_Master_Offline_DB__<userId>__<orgId>` via `Proxy` + limpeza de `localStorage`/caches na troca de `iatf_last_user_id` |
+| **C06 (contenção)** | Logout apagando fila offline pendente em silêncio | **Contido no código** | Cliente (`Sidebar.tsx`): verifica `sync_queue` (`pending`/`processing`/`failed`) e abre modal com *Sincronizar agora e sair*, *Exportar JSON*, *Sair mantendo fila salva para este usuário*, *Cancelar* |
+| **C07 (contenção)** | Checkbox de DG fabricando prenhez em massa; salvar D0/D9 em subconjunto desmarcando matrizes fora da seleção; zero selecionados gravando sucesso | **Contido no código** | Cliente/Camada de dados (`db.ts`, `lots/page.tsx`, `BatchLotManagementModal.tsx`): `toggleLotAnimalStepCheck` bloqueia `DG`/`DG1`/`DG2`; UI redireciona para modal explícito de DG; D0/D9 exigem ≥1 matriz e não desmarcam não-selecionadas |
+
+---
+
+## 4. Arquivos e Migrations Alterados + Onde Cada Invariante É Imposta
+
+### Migrations (`supabase/migrations/`)
+- `002_fix_rls_dev_policies.sql` — removida referência morta `inseminator_scores`.
+- `003_add_farm_id_to_lot_stats.sql` — adicionada `iatf_lots.responsible_name`.
+- `004_reproductive_seasons_mgmt.sql` — insert dev guardado por `EXISTS`.
+- `005_veterinarians.sql` — insert dev guardado por `EXISTS`.
+- `009b_create_input_losses_baseline.sql` *(novo)* — baseline mínima de `input_losses`.
+- `011_clean_registries_and_active_season.sql` — bloco do UUID específico guardado por `EXISTS`.
+- `020_phase0_security_hardening_and_baseline.sql` *(novo)* — hardening de grants, default privileges (`postgres`), `has_org_role`, `assert_org_farm_access`, remoção de `{public}`, ledger/saldo/auditoria somente RPC e `push_subscriptions` por org/membership ativa.
+
+### Código Aplicação (`src/`)
+- `src/lib/offline/offlineDb.ts` — escopo por `(userId, orgId)` via `Proxy`, `setOfflineDbScope`, `resetOfflineDbScope`.
+- `src/components/AppShell.tsx` — limpeza na troca de `iatf_last_user_id` e atualização/reset de escopo offline.
+- `src/lib/db.ts` — atualização de escopo offline em `getCurrentOrgId` e bloqueio de `DG`/`DG1`/`DG2` em `toggleLotAnimalStepCheck`.
+- `src/components/Sidebar.tsx` — modal de proteção de fila offline pendente no logout (sincronizar / exportar JSON / sair mantendo fila / cancelar).
+- `src/app/lots/page.tsx` — cliques individuais e em massa em `DG`/`DG1`/`DG2` abrem o modal explícito (`setBatchModalStep('DG'); setBatchModalOpen(true)`).
+- `src/components/BatchLotManagementModal.tsx` — D0/D9 exigem ≥1 matriz selecionada e removida chamada que desmarcava matrizes fora da seleção; removido import não usado `toggleLotAnimalStepCheck`.
+
+### Mapa de Invariantes (Servidor vs Cliente)
+| Invariante | Camada de Imposição |
+|---|---|
+| `anon` sem acesso a tabelas/views/funções/push | **Servidor (PostgreSQL Grants + RLS)** |
+| `authenticated` sem `TRUNCATE`/`TRIGGER`/`REFERENCES` | **Servidor (PostgreSQL Grants)** |
+| Ledger/saldo/auditoria genéticos somente leitura direta; escrita só via RPC | **Servidor (PostgreSQL Grants + RLS + SECURITY DEFINER)** |
+| Isolamento multi-tenant e bloqueio de `viewer`/inativo em RPCs genéticas | **Servidor (`get_user_org_ids`, `has_org_role`, `assert_org_farm_access`)** |
+| `push_subscriptions` exige dono + membership ativa na org | **Servidor (PostgreSQL RLS)** |
+| Bloqueio de autopromoção em `organization_members` | **Servidor (PostgreSQL RLS `is_org_admin`)** |
+| Logout não apaga fila offline pendente | **Cliente (`Sidebar.tsx`)** |
+| DG exige resultado explícito (`Prenha`/`Vazia`), não checkbox booleano | **Cliente/Facade (`db.ts` + `lots/page.tsx`)** *(enforcement server-side de ciclo fica fora de escopo da Fase 0)* |
+| D0/D9 em subconjunto não altera outras matrizes; zero selecionados falha | **Cliente (`BatchLotManagementModal.tsx`)** |
+| Isolamento de cache offline por usuário e organização | **Cliente (`offlineDb.ts` + `AppShell.tsx` + `db.ts`)** |
+
+---
+
+## 5. Testes Executados e Critérios de Aceitação
+
+### Fixtures controladas no staging `jqdfurmccmshsilwldnh` (criadas via bootstrap explícito com `skip_onboarding: true`, sem senhas no relatório)
+- `Org Staging Alpha`: `aaaaaaaa-aaaa-4aaa-8aaa-000000000001` | Fazenda: `aaaaaaaa-aaaa-4aaa-8aaa-000000000010` | Animal: `aaaaaaaa-aaaa-4aaa-8aaa-000000000091` (`STG-A01`) | Botijão: `aaaaaaaa-aaaa-4aaa-8aaa-000000000070` | Caneca: `aaaaaaaa-aaaa-4aaa-8aaa-000000000080` | Partida: `aaaaaaaa-aaaa-4aaa-8aaa-000000000060`
+- `Org Staging Beta`: `bbbbbbbb-bbbb-4bbb-8bbb-000000000001` | Fazenda: `bbbbbbbb-bbbb-4bbb-8bbb-000000000010` | Animal: `bbbbbbbb-bbbb-4bbb-8bbb-000000000091` (`STG-B01`)
+- Usuários: `admin_alpha` (`10000000-0000-4000-8000-000000000001`, `admin`/`active`), `op_alpha` (`10000000-0000-4000-8000-000000000002`, `operator`/`active`), `viewer_alpha` (`10000000-0000-4000-8000-000000000003`, `viewer`/`active`), `inact_alpha` (`10000000-0000-4000-8000-000000000004`, `operator`/`inactive`), `admin_beta` (`20000000-0000-4000-8000-000000000001`, `admin`/`active`).
+
+### Bateria SQL no Staging (18/18 `PASS` — executada em transação com rollback ao final)
+
+| Teste | Ator / Ação | Esperado | Obtido | Status |
+|---|---|---|---|---|
+| `anon_select_farms` | `anon` `SELECT count(*) FROM farms` | `permission denied` | `permission denied for table farms` | **PASS** |
+| `anon_select_push` | `anon` `SELECT count(*) FROM push_subscriptions` | `permission denied` | `permission denied for table push_subscriptions` | **PASS** |
+| `anon_insert_push` | `anon` `INSERT INTO push_subscriptions` | `permission denied` | `permission denied for table push_subscriptions` | **PASS** |
+| `anon_truncate_animals` | `anon` `TRUNCATE animals` | `permission denied` | `permission denied for table animals` | **PASS** |
+| `op_truncate_animals` | `op_alpha` `TRUNCATE animals` | `permission denied` | `permission denied for table animals` | **PASS** |
+| `op_direct_insert_balance` | `op_alpha` `INSERT INTO genetic_inventory_balances` | `permission denied` | `permission denied for table genetic_inventory_balances` | **PASS** |
+| `op_direct_insert_movement` | `op_alpha` `INSERT INTO genetic_inventory_movements` | `permission denied` | `permission denied for table genetic_inventory_movements` | **PASS** |
+| `op_direct_insert_audit` | `op_alpha` `INSERT INTO genetic_audit_logs` | `permission denied` | `permission denied for table genetic_audit_logs` | **PASS** |
+| `op_read_org_beta_animals` | `op_alpha` `SELECT FROM animals WHERE org = Beta` | `0` linhas | `0` linhas | **PASS** |
+| `op_read_org_alpha_animals` | `op_alpha` `SELECT FROM animals WHERE org = Alpha` | `1` linha | `1` linha | **PASS** |
+| `op_self_promote_admin` | `op_alpha` `UPDATE organization_members SET role='admin'` | `0` linhas alteradas | `0` linhas alteradas | **PASS** |
+| `op_rpc_inbound_alpha` | `op_alpha` chama `fn_process_genetic_inbound` (Alpha, qty `+10`) | Sucesso, saldo `0 -> 10` | `mov_id = 9385d24c-78c5-4155-93f7-e1c2585e731c`, `qty_after = 10` (revertido no rollback do teste) | **PASS** |
+| `op_rpc_inbound_beta_blocked` | `op_alpha` chama `fn_process_genetic_inbound` (Beta) | Exceção de acesso negado | `Acesso negado à organização.` | **PASS** |
+| `op_push_insert_alpha` | `op_alpha` `INSERT` push na `Org Alpha` | Sucesso | Sucesso | **PASS** |
+| `op_push_insert_beta_blocked` | `op_alpha` `INSERT` push na `Org Beta` | Bloqueado por RLS | `new row violates row-level security policy for table "push_subscriptions"` | **PASS** |
+| `viewer_rpc_inbound_blocked` | `viewer_alpha` chama `fn_process_genetic_inbound` (Alpha) | Bloqueado por papel | `Permissão insuficiente para executar operação na organização.` | **PASS** |
+| `inactive_read_animals_blocked` | `inact_alpha` `SELECT FROM animals WHERE org = Alpha` | `0` linhas | `0` linhas | **PASS** |
+| `inactive_push_insert_blocked` | `inact_alpha` `INSERT` push na `Org Alpha` | Bloqueado por RLS | `new row violates row-level security policy for table "push_subscriptions"` | **PASS** |
+
+### Verificações Estáticas / Build
+- `npx tsc --noEmit`: **PASS** (exit code `0`, 0 erros).
+- `npx eslint src/lib/offline/offlineDb.ts src/components/AppShell.tsx src/components/Sidebar.tsx src/components/BatchLotManagementModal.tsx src/app/lots/page.tsx src/lib/db.ts`: **PASS** (exit code `0`, 0 erros; warning `toggleLotAnimalStepCheck` não utilizado corrigido em seguida).
+
+### Testes `NOT EXECUTED` e Motivo
+| Item | Status | Motivo |
+|---|---|---|
+| Extração literal de `trg_handle_semen_batch_usage` e `trg_calculate_expected_parturition` de produção | `NOT EXECUTED` | Produção (`skjllqqdhtbrwspwxgqe`) não está conectada no MCP desta sessão (somente staging `jqdfurmccmshsilwldnh`). Regra 2 proíbe inventar definição. |
+| Conferência de colunas/constraints literais de `public.input_losses` contra produção | `NOT EXECUTED` | Mesmo motivo acima (`009b` foi reconstruída a partir de `010`, `AUDIT-FINAL.md` e `db.ts`). |
+| Alteração de `pg_default_acl` da role `supabase_admin` | `NOT EXECUTED` | Sem privilégio de superuser no Supabase Cloud (`insufficient_privilege`); defaults de `postgres` foram corrigidos. |
+| Testes E2E em navegador no Preview Vercel (logout com fila pendente, toque em DG, D0/D9 subconjunto, troca de login com cache offline isolado) | `NOT EXECUTED` | Preview Vercel (`iatf-git-staging-...vercel.app`) exige login Vercel e `.env.local` local aponta para produção (não utilizado por segurança). |
+| Configuração de Auth Redirect URLs para Preview staging | `NOT EXECUTED` | Sem ferramenta MCP para editar configurações de Auth do projeto Supabase. Deve ser conferido manualmente no painel Supabase staging. |
+| Teste de rollback destrutivo da migration `020` | `NOT EXECUTED` | Priorizado manter o staging endurecido; script de reversão documentado na Seção 7. |
+
+---
+
+## 6. Regressões, Riscos Restantes e Decisões Humanas Necessárias
+
+### Regressões Verificadas
+- Nenhuma regressão de tipagem (`tsc --noEmit` = 0 erros) ou lint nos arquivos modificados.
+- Fluxo de escrita via RPC genérica (`fn_process_genetic_inbound`) permanece funcional para `operator`/`admin`/`veterinarian` ativos após revogar escrita direta em tabelas de ledger/saldo.
+
+### Riscos Restantes (esperados fora de escopo ou `NOT EXECUTED`)
+1. **Dois livros de sêmen e triggers de produção:** `trg_handle_semen_batch_usage` continua ativa apenas em produção; nesta fase não foi desligada nem alterada.
+2. **Contenções de UI (DG, D0/D9, logout, cache offline):** validadas por compilação/lint; precisam de validação manual no Preview Vercel assim que o Samoel estiver logado na Vercel.
+3. **`.env.local` local:** ainda aponta para `skjllqqdhtbrwspwxgqe.supabase.co` — recomenda-se separar `.env.staging.local` ou trocar antes de rodar testes locais.
+4. **RBAC em tabelas de domínio não-genéticas (ex.: `animals`, `iatf_lots`):** nesta fase as policies `tenant_isolation_*` isolam por organização e bloqueiam inativos; restrição fina de escrita para `viewer` nessas tabelas fica pendente para fase futura se necessário.
+5. **Segurança no servidor para `DG` e ciclo único de matriz:** fora de escopo da Fase 0.
+
+### Decisões Humanas Necessárias antes da Fase 1
+1. Rodar os 2 comandos SQL somente leitura da Seção 2 em produção e anexar o resultado para versionarmos o DDL literal de `input_losses`, `trg_handle_semen_batch_usage` e `trg_calculate_expected_parturition`.
+2. Confirmar no painel Supabase staging (`jqdfurmccmshsilwldnh`) os **Auth Redirect URLs** apontando somente para `https://iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app/**`.
+3. Validar manualmente no Preview Vercel os 4 fluxos de contenção (logout com fila pendente, clique em DG, salvar D0/D9 em subconjunto de 2 matrizes, troca de usuário no mesmo aparelho).
+4. Reconferência do Muse e aprovação do Samoel antes de iniciar qualquer fase posterior.
+
+---
+
+## 7. Rollback
+
+Caso seja necessário reverter a Fase 0 **no staging**:
+- **Código Git:** reverter o commit da Fase 0 na branch `staging` (`git revert <commit_final_fase0>`).
+- **Banco de dados (somente `jqdfurmccmshsilwldnh`):**
+  - Reverter migration `020` restaurando policies `FOR ALL` em `genetic_inventory_*` e `push_subscriptions`, re-concedendo `INSERT/UPDATE/DELETE` em `genetic_inventory_*` para `authenticated` e revertendo `assert_org_farm_access` para a versão da `015`. *(Não recomendado em ambiente compartilhado, pois reabre C08/C09/C10/A06.)*
+  - Para reset limpo completo do staging: dropar schema `public` e reaplicar apenas as migrations desejadas a partir do repositório.
+- **Produção:** não há rollback necessário porque **produção não foi tocada**.
+
+---
+
+*Fim da Fase 0. Nenhuma outra fase foi iniciada.*

@@ -21,6 +21,10 @@ DECLARE
   v_new_season_id UUID;
   v_org_id UUID := '5dc2196a-cafe-4bcc-a367-8416ad85fb67';
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.organizations WHERE id = v_org_id) THEN
+    RETURN;
+  END IF;
+
   -- Close expired 2025/2026 season
   UPDATE reproductive_seasons 
   SET status = 'closed' 

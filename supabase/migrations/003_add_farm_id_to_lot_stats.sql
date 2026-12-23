@@ -1,4 +1,6 @@
 -- Migration 003: Add farm_id to lot_stats view
+ALTER TABLE public.iatf_lots ADD COLUMN IF NOT EXISTS responsible_name VARCHAR(255);
+
 DROP VIEW IF EXISTS lot_stats CASCADE;
 
 CREATE VIEW lot_stats AS

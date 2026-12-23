@@ -258,8 +258,8 @@ export class IATFOfflineDatabase extends Dexie {
   management_events!: Table<OfflineManagementEvent, string>;
   veterinarians!: Table<OfflineVeterinarian, string>;
 
-  constructor() {
-    super('IATF_Master_Offline_DB');
+  constructor(dbName = 'IATF_Master_Offline_DB') {
+    super(dbName);
     this.version(1).stores({
       farms: 'id, organization_id, name',
       seasons: 'id, farm_id, status',
@@ -358,4 +358,64 @@ export class IATFOfflineDatabase extends Dexie {
   }
 }
 
-export const offlineDb = new IATFOfflineDatabase();
+const DEFAULT_OFFLINE_DB_NAME = 'IATF_Master_Offline_DB';
+const OFFLINE_SCOPE_STORAGE_KEY = 'iatf_offline_db_scope';
+
+function sanitizeScopePart(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function buildScopedDbName(userId: string | null, orgId: string | null): string {
+  if (!userId && !orgId) return DEFAULT_OFFLINE_DB_NAME;
+  const safeUser = userId ? sanitizeScopePart(userId) : 'anon';
+  const safeOrg = orgId ? sanitizeScopePart(orgId) : 'no-org';
+  return `${DEFAULT_OFFLINE_DB_NAME}__${safeUser}__${safeOrg}`;
+}
+
+let activeScopeName = (() => {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem(OFFLINE_SCOPE_STORAGE_KEY);
+    if (saved && saved.startsWith(`${DEFAULT_OFFLINE_DB_NAME}__`)) {
+      return saved;
+    }
+  }
+  return DEFAULT_OFFLINE_DB_NAME;
+})();
+
+let activeOfflineDbInstance = new IATFOfflineDatabase(activeScopeName);
+
+export function getOfflineDbScope(): string {
+  return activeScopeName;
+}
+
+export function setOfflineDbScope(userId: string | null, orgId: string | null): string {
+  const nextName = buildScopedDbName(userId, orgId);
+  if (nextName !== activeScopeName) {
+    try {
+      activeOfflineDbInstance.close();
+    } catch {
+      // ignore close errors
+    }
+    activeScopeName = nextName;
+    activeOfflineDbInstance = new IATFOfflineDatabase(activeScopeName);
+  }
+  if (typeof window !== 'undefined') {
+    if (userId || orgId) {
+      localStorage.setItem(OFFLINE_SCOPE_STORAGE_KEY, activeScopeName);
+    } else {
+      localStorage.removeItem(OFFLINE_SCOPE_STORAGE_KEY);
+    }
+  }
+  return activeScopeName;
+}
+
+export function resetOfflineDbScope(): void {
+  setOfflineDbScope(null, null);
+}
+
+export const offlineDb: IATFOfflineDatabase = new Proxy({} as IATFOfflineDatabase, {
+  get(_target, prop) {
+    const value = Reflect.get(activeOfflineDbInstance as object, prop, activeOfflineDbInstance);
+    return typeof value === 'function' ? value.bind(activeOfflineDbInstance) : value;
+  },
+});

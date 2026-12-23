@@ -12,7 +12,6 @@ import {
   executeBatchLotManagementD9,
   executeBatchLotManagementIA,
   executeBatchLotManagementDG,
-  toggleLotAnimalStepCheck,
 } from '@/lib/db';
 import { getTodayDateString, addDaysToDateString } from '@/lib/dateUtils';
 import {
@@ -664,37 +663,24 @@ export default function BatchLotManagementModal({
           return;
         }
 
-        const unselectedD0Ids = lotAnimals
-          .map((la) => la.animal_id)
-          .filter((id) => !d0SelectedIds.includes(id));
-
-        if (d0SelectedIds.length > 0) {
-          const res = await executeBatchLotManagementD0({
-            lotId: lot.id,
-            executionDate: d0Date,
-            responsibleName: d0Responsible,
-            notes: d0Notes,
-            animalIds: d0SelectedIds,
-          });
-
-          if (!res.success) {
-            setErrorMsg(res.error || 'Erro ao registrar D0 em lote.');
-            setSubmitting(false);
-            return;
-          }
+        if (d0SelectedIds.length === 0) {
+          setErrorMsg('Selecione pelo menos uma matriz para registrar o manejo D0.');
+          setSubmitting(false);
+          return;
         }
 
-        if (unselectedD0Ids.length > 0) {
-          await toggleLotAnimalStepCheck({
-            lotId: lot.id,
-            stepCode: 'D0',
-            animalIds: unselectedD0Ids,
-            checked: false,
-            totalAnimalsInLot: lotAnimals.length,
-            checkedCountInStep: d0SelectedIds.length,
-            executionDate: d0Date,
-            responsibleName: d0Responsible,
-          });
+        const res = await executeBatchLotManagementD0({
+          lotId: lot.id,
+          executionDate: d0Date,
+          responsibleName: d0Responsible,
+          notes: d0Notes,
+          animalIds: d0SelectedIds,
+        });
+
+        if (!res.success) {
+          setErrorMsg(res.error || 'Erro ao registrar D0 em lote.');
+          setSubmitting(false);
+          return;
         }
       } else if (activeTab === 'D9') {
         if (!d9Date) {
@@ -703,43 +689,26 @@ export default function BatchLotManagementModal({
           return;
         }
 
-        const unselectedD9Ids = lotAnimals
-          .map((la) => la.animal_id)
-          .filter((id) => !d9SelectedIds.includes(id));
-        const workedD9Count = Math.max(
-          0,
-          d9SelectedIds.filter((id) => !d9DeviceLossIds.includes(id)).length
-        );
-
-        if (d9SelectedIds.length > 0) {
-          const res = await executeBatchLotManagementD9({
-            lotId: lot.id,
-            stepCode: 'D9',
-            executionDate: d9Date,
-            responsibleName: d9Responsible,
-            notes: d9Notes,
-            deviceLossAnimalIds: d9DeviceLossIds,
-            animalIds: d9SelectedIds,
-          });
-
-          if (!res.success) {
-            setErrorMsg(res.error || 'Erro ao registrar D9 em lote.');
-            setSubmitting(false);
-            return;
-          }
+        if (d9SelectedIds.length === 0) {
+          setErrorMsg('Selecione pelo menos uma matriz para registrar o manejo D9.');
+          setSubmitting(false);
+          return;
         }
 
-        if (unselectedD9Ids.length > 0) {
-          await toggleLotAnimalStepCheck({
-            lotId: lot.id,
-            stepCode: 'D9',
-            animalIds: unselectedD9Ids,
-            checked: false,
-            totalAnimalsInLot: lotAnimals.length,
-            checkedCountInStep: workedD9Count,
-            executionDate: d9Date,
-            responsibleName: d9Responsible,
-          });
+        const res = await executeBatchLotManagementD9({
+          lotId: lot.id,
+          stepCode: 'D9',
+          executionDate: d9Date,
+          responsibleName: d9Responsible,
+          notes: d9Notes,
+          deviceLossAnimalIds: d9DeviceLossIds,
+          animalIds: d9SelectedIds,
+        });
+
+        if (!res.success) {
+          setErrorMsg(res.error || 'Erro ao registrar D9 em lote.');
+          setSubmitting(false);
+          return;
         }
       } else if (activeTab === 'IA') {
         if (!iaDate) {

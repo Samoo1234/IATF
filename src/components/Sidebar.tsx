@@ -24,7 +24,9 @@ import {
   Users
 } from 'lucide-react';
 import { getOrgMetadata, getCurrentUserRoleAndTenant, clearTenantCache, clearFarmsCache, type OrgMetadata } from '@/lib/db';
-import { offlineDb } from '@/lib/offline/offlineDb';
+import { offlineDb, resetOfflineDbScope, type SyncQueueItem } from '@/lib/offline/offlineDb';
+import { syncEngine } from '@/lib/offline/syncEngine';
+import { getTodayDateString } from '@/lib/dateUtils';
 import { createClient } from '@/lib/supabase/client';
 import { useActiveFarm } from '@/context/FarmContext';
 import ThemeToggle from '@/components/ThemeToggle';
@@ -117,11 +119,19 @@ export default function Sidebar({
     };
   }, []);
 
-  const handleLogout = async () => {
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [pendingQueueItems, setPendingQueueItems] = useState<SyncQueueItem[]>([]);
+  const [logoutSyncBusy, setLogoutSyncBusy] = useState(false);
+  const [logoutStatusMsg, setLogoutStatusMsg] = useState<string | null>(null);
+
+  const performLogout = async (clearOfflineQueue: boolean) => {
     try {
       clearTenantCache();
       clearFarmsCache();
-      await Promise.all(offlineDb.tables.map((t) => t.clear())).catch(() => {});
+      if (clearOfflineQueue) {
+        await Promise.all(offlineDb.tables.map((t) => t.clear())).catch(() => {});
+      }
+      resetOfflineDbScope();
       if (typeof window !== 'undefined') {
         if ('caches' in window) {
           const cacheKeys = await caches.keys().catch(() => []);
@@ -145,7 +155,72 @@ export default function Sidebar({
     setUserEmail(null);
     setUserRole(null);
     setUserDropdownOpen(false);
+    setLogoutModalOpen(false);
+    setPendingQueueItems([]);
+    setLogoutStatusMsg(null);
     router.push('/login');
+  };
+
+  const handleLogout = async () => {
+    try {
+      const pending = await offlineDb.sync_queue
+        .where('status')
+        .anyOf(['pending', 'processing', 'failed'])
+        .toArray();
+
+      if (pending.length > 0) {
+        setPendingQueueItems(pending);
+        setLogoutStatusMsg(null);
+        setLogoutModalOpen(true);
+        return;
+      }
+    } catch {
+      // Se não for possível ler IndexedDB, nunca apaga fila em silêncio
+      setPendingQueueItems([]);
+      setLogoutStatusMsg('Não foi possível verificar a fila offline. Confirme antes de sair.');
+      setLogoutModalOpen(true);
+      return;
+    }
+
+    await performLogout(true);
+  };
+
+  const handleExportPendingQueue = () => {
+    if (typeof window === 'undefined' || pendingQueueItems.length === 0) return;
+    const blob = new Blob([JSON.stringify(pendingQueueItems, null, 2)], { type: 'application/json' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `iatf-fila-offline-pendente-${getTodayDateString()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    setLogoutStatusMsg(`Backup JSON exportado com ${pendingQueueItems.length} mutação(ões). Nenhuma fila foi apagada.`);
+  };
+
+  const handleSyncBeforeLogout = async () => {
+    setLogoutSyncBusy(true);
+    setLogoutStatusMsg(null);
+    try {
+      await syncEngine.syncNow();
+      const remaining = await offlineDb.sync_queue
+        .where('status')
+        .anyOf(['pending', 'processing', 'failed'])
+        .toArray();
+      setPendingQueueItems(remaining);
+      if (remaining.length === 0) {
+        await performLogout(true);
+      } else {
+        setLogoutStatusMsg(`Ainda restam ${remaining.length} mutação(ões) pendente(s) ou com erro. A fila NÃO foi apagada.`);
+      }
+    } catch (err) {
+      setLogoutStatusMsg(
+        `Falha ao sincronizar: ${err instanceof Error ? err.message : 'erro inesperado'}. A fila NÃO foi apagada.`
+      );
+    } finally {
+      setLogoutSyncBusy(false);
+    }
   };
 
   const userDisplayName = userEmail 
@@ -384,6 +459,59 @@ export default function Sidebar({
           </div>
         )}
       </div>
+
+      {logoutModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-5 shadow-2xl space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-amber-300">
+                Fila offline pendente antes de sair
+              </h3>
+              <p className="text-xs text-slate-300">
+                {pendingQueueItems.length > 0
+                  ? `Existem ${pendingQueueItems.length} mutação(ões) offline pendente(s)/com falha. Sair NÃO apagará esses registros.`
+                  : 'Não foi possível confirmar se a fila offline está vazia. Escolha como prosseguir sem perder dados.'}
+              </p>
+              {logoutStatusMsg && (
+                <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2 mt-2">
+                  {logoutStatusMsg}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 text-xs font-semibold">
+              <button
+                onClick={handleSyncBeforeLogout}
+                disabled={logoutSyncBusy}
+                className="w-full px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
+              >
+                {logoutSyncBusy ? 'Sincronizando...' : 'Sincronizar agora e sair'}
+              </button>
+              <button
+                onClick={handleExportPendingQueue}
+                disabled={pendingQueueItems.length === 0 || logoutSyncBusy}
+                className="w-full px-3 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 cursor-pointer"
+              >
+                Exportar fila pendente (JSON)
+              </button>
+              <button
+                onClick={() => void performLogout(false)}
+                disabled={logoutSyncBusy}
+                className="w-full px-3 py-2.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 cursor-pointer"
+              >
+                Sair mantendo fila salva para este usuário
+              </button>
+              <button
+                onClick={() => setLogoutModalOpen(false)}
+                disabled={logoutSyncBusy}
+                className="w-full px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );
