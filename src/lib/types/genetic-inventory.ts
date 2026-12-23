@@ -244,7 +244,11 @@ export interface WithdrawalReceipt {
 
 export interface InventoryDashboardMetrics {
   totalSemenDoses: number;
+  ownSemenDoses: number;
+  clientCustodySemenDoses: number;
   totalEmbryoDoses: number;
+  ownEmbryoDoses: number;
+  clientCustodyEmbryoDoses: number;
   activeTanksCount: number;
   lowStockItemsCount: number;
   tanksBelowNitrogenCount: number;

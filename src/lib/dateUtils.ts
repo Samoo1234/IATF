@@ -1,21 +1,31 @@
 /**
  * Utilitários centralizados de data e fuso horário para o IATF Master SaaS.
  * 
- * Fuso horário padrão: 'America/Sao_Paulo' (Horário de Brasília, UTC-03:00).
- * Garante que a virada de data ocorra pontualmente às 00:00 (meia-noite) no horário de Brasília,
- * evitando o bug clássico de virada antecipada às 21:00 UTC-3 que acontece ao usar `new Date().toISOString().split('T')[0]`.
+ * Fuso horário operacional padrão: 'America/Cuiaba' (UTC-04:00) para a operação auditada.
+ * Permite sobrescrita por fazenda (`farms.timezone`).
+ * Garante que a virada de data ocorra pontualmente às 00:00 locais,
+ * evitando o bug clássico de virada antecipada às 20:00/21:00 que acontece ao usar `new Date().toISOString().split('T')[0]`.
  */
 
+export const DEFAULT_OPERATIONAL_TIMEZONE = 'America/Cuiaba';
 export const TIMEZONE_BRASILIA = 'America/Sao_Paulo';
+
+export const DEFAULT_PROTOCOL_OFFSETS = {
+  d7: 7,
+  d9: 9,
+  ia: 11,
+  dg: 44, // D0 + 44 / IA + 33
+  parturitionDays: 295,
+} as const;
 
 /**
  * Retorna a data atual (ou de um objeto Date específico) formatada como 'YYYY-MM-DD'
- * considerando o fuso horário oficial (padrão: Horário de Brasília).
+ * considerando o fuso horário operacional (padrão: America/Cuiaba).
  * Vira apenas após as 00:00hs locais.
  */
 export function getTodayDateString(
   date: Date = new Date(),
-  timeZone: string = TIMEZONE_BRASILIA
+  timeZone: string = DEFAULT_OPERATIONAL_TIMEZONE
 ): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -30,7 +40,7 @@ export function getTodayDateString(
  */
 export function formatDateToLocalISO(
   date: Date,
-  timeZone: string = TIMEZONE_BRASILIA
+  timeZone: string = DEFAULT_OPERATIONAL_TIMEZONE
 ): string {
   return getTodayDateString(date, timeZone);
 }
@@ -55,7 +65,7 @@ export function addDaysToDateString(dateStr: string, days: number): string {
  */
 export function formatDateBR(
   dateOrStr?: string | Date | null,
-  timeZone: string = TIMEZONE_BRASILIA
+  timeZone: string = DEFAULT_OPERATIONAL_TIMEZONE
 ): string {
   if (!dateOrStr) return '-';
 
@@ -81,7 +91,7 @@ export function formatDateBR(
  */
 export function formatDateTimeBR(
   dateOrStr?: string | Date | null,
-  timeZone: string = TIMEZONE_BRASILIA
+  timeZone: string = DEFAULT_OPERATIONAL_TIMEZONE
 ): string {
   if (!dateOrStr) return '-';
   const d = typeof dateOrStr === 'string' ? new Date(dateOrStr) : dateOrStr;
@@ -145,6 +155,58 @@ export function compareLotCodes(
   }
 
   return order === 'asc' ? result : -result;
+}
+
+/**
+ * Calcula as datas previstas do protocolo IATF a partir do D0 usando offsets explícitos
+ * (padrão único: D7=D0+7, D9=D0+9, IA=D0+11, DG=D0+44 / IA+33).
+ */
+export function calculateProtocolDates(
+  startDate: string,
+  offsets?: { d7?: number; d9?: number; ia?: number; dg?: number }
+): { d0: string; d7: string; d9: string; ia: string; dg: string } {
+  const cleanStart = startDate.slice(0, 10);
+  const d7Offset = offsets?.d7 ?? DEFAULT_PROTOCOL_OFFSETS.d7;
+  const d9Offset = offsets?.d9 ?? DEFAULT_PROTOCOL_OFFSETS.d9;
+  const iaOffset = offsets?.ia ?? DEFAULT_PROTOCOL_OFFSETS.ia;
+  const dgOffset = offsets?.dg ?? (iaOffset + 33);
+  return {
+    d0: cleanStart,
+    d7: addDaysToDateString(cleanStart, d7Offset),
+    d9: addDaysToDateString(cleanStart, d9Offset),
+    ia: addDaysToDateString(cleanStart, iaOffset),
+    dg: addDaysToDateString(cleanStart, dgOffset),
+  };
+}
+
+/**
+ * Previsão de parto única: SOMENTE para matriz prenha com data real da IA executada + 295 dias.
+ * Vazia, pendente ou sem data de IA retorna null (nunca fabrica parto fantasma).
+ */
+export function calculateExpectedParturition(
+  iaExecutedAt: string | null | undefined,
+  pregnancyStatus: string | null | undefined
+): string | null {
+  if (!iaExecutedAt) return null;
+  const normStatus = (pregnancyStatus || '').trim().toLowerCase();
+  if (normStatus !== 'prenha' && normStatus !== 'prenhe') return null;
+  return addDaysToDateString(iaExecutedAt, DEFAULT_PROTOCOL_OFFSETS.parturitionDays);
+}
+
+/**
+ * Formata taxa de prenhez/concepção pela definição única:
+ * prenhas ÷ diagnosticadas × 100, sempre com absoluto (prenhas/diagnosticadas).
+ * Sem diagnosticadas, retorna '— (0/0)' (nunca '0,0%').
+ */
+export function formatPregnancyRate(
+  pregnant: number | null | undefined,
+  diagnosed: number | null | undefined
+): string {
+  const p = Number(pregnant || 0);
+  const d = Number(diagnosed || 0);
+  if (d <= 0) return '— (0/0)';
+  const pct = ((p / d) * 100).toFixed(1).replace('.', ',');
+  return `${pct}% (${p}/${d})`;
 }
 
 

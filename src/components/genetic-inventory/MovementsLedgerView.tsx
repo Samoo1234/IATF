@@ -9,7 +9,7 @@ import {
   X, 
   RefreshCw 
 } from 'lucide-react';
-import { exportMovementsToExcel, processReversal } from '@/lib/services/geneticInventoryService';
+import { exportMovementsToExcel, getAllMovementHistory, processReversal } from '@/lib/services/geneticInventoryService';
 
 interface MovementsLedgerViewProps {
   farmId: string;
@@ -28,6 +28,10 @@ export default function MovementsLedgerView({
 }: MovementsLedgerViewProps) {
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+  const [exportingAll, setExportingAll] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [reversingMovement, setReversingMovement] = useState<InventoryMovement | null>(null);
   const [reversalReason, setReversalReason] = useState('');
   const [submittingReversal, setSubmittingReversal] = useState(false);
@@ -59,6 +63,40 @@ export default function MovementsLedgerView({
     }
     return true;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredMovements.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedMovements = filteredMovements.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const handleExportFullLedger = async () => {
+    setExportingAll(true);
+    setExportError(null);
+    try {
+      const { rows: fullRows, error } = await getAllMovementHistory(farmId, {
+        materialType: activeMaterialType,
+        movementType: selectedType || undefined,
+      });
+      if (error) {
+        setExportError(`Erro ao exportar livro razão completo: ${error}`);
+        return;
+      }
+      const s = search.toLowerCase().trim();
+      const matching = s
+        ? fullRows.filter((m) => {
+            const mat = m.genetic_material_batches?.genetic_materials;
+            const animal = mat?.bulls?.name?.toLowerCase() || mat?.donor_name?.toLowerCase() || '';
+            const batch = m.genetic_material_batches?.batch_number?.toLowerCase() || '';
+            const reason = m.reason?.toLowerCase() || '';
+            const operator = m.created_by?.toLowerCase() || '';
+            const client = m.genetic_clients?.name?.toLowerCase() || '';
+            return animal.includes(s) || batch.includes(s) || reason.includes(s) || operator.includes(s) || client.includes(s);
+          })
+        : fullRows;
+      exportMovementsToExcel(matching, farmName);
+    } finally {
+      setExportingAll(false);
+    }
+  };
 
   const handleConfirmReversal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,12 +175,20 @@ export default function MovementsLedgerView({
         </div>
 
         <button
-          onClick={() => exportMovementsToExcel(filteredMovements, farmName)}
-          className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+          onClick={() => void handleExportFullLedger()}
+          disabled={exportingAll}
+          className="bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors shrink-0"
         >
-          <Download className="w-3.5 h-3.5 text-emerald-400" /> Exportar Livro Razão
+          {exportingAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" /> : <Download className="w-3.5 h-3.5 text-emerald-400" />}
+          {exportingAll ? 'Exportando tudo...' : 'Exportar Livro Razão'}
         </button>
       </div>
+
+      {exportError && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+          {exportError}
+        </div>
+      )}
 
       {/* Movements Table */}
       <div className="glass-card bg-slate-900/95 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
@@ -170,7 +216,7 @@ export default function MovementsLedgerView({
                   </td>
                 </tr>
               ) : (
-                filteredMovements.map((m) => {
+                paginatedMovements.map((m) => {
                   const mat = m.genetic_material_batches?.genetic_materials;
                   const isSemen = m.material_type === 'SEMEN';
                   const aName = isSemen 
@@ -272,6 +318,36 @@ export default function MovementsLedgerView({
             </tbody>
           </table>
         </div>
+        {filteredMovements.length > 0 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+            <span>
+              Exibindo {paginatedMovements.length} de {filteredMovements.length} movimento(s) carregado(s) (exportação busca 100% do servidor sem limite de 100).
+            </span>
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer"
+                >
+                  Anterior
+                </button>
+                <span className="font-mono text-slate-200">
+                  {safePage}/{totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer"
+                >
+                  Próxima
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ===== Modal de Confirmação de Estorno ===== */}

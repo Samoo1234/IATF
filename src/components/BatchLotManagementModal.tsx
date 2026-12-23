@@ -125,7 +125,7 @@ export default function BatchLotManagementModal({
   const [iaInseminator, setIaInseminator] = useState(lot.responsible_name || 'MV. DR. SAMOEL DUARTE');
   const [iaDefaultBullId, setIaDefaultBullId] = useState('');
   const [iaDefaultBalanceId, setIaDefaultBalanceId] = useState('');
-  const [iaDefaultEcc, setIaDefaultEcc] = useState('3.00');
+  const [iaDefaultEcc, setIaDefaultEcc] = useState('');
   const [iaNotes, setIaNotes] = useState('');
   const [iaSearchQuery, setIaSearchQuery] = useState('');
   const [iaFilterTab, setIaFilterTab] = useState<'all' | 'pending' | 'inseminated' | 'skipped'>('all');
@@ -252,7 +252,7 @@ export default function BatchLotManagementModal({
         owner_client_id: la.genetic_owner_client_id || null,
         event_id: la.ia_event_id || crypto.randomUUID(),
         inseminator_name: la.inseminator_name || lot.responsible_name || '',
-        ecc_ia: la.ecc_ia ? la.ecc_ia.toFixed(2) : '3.00',
+        ecc_ia: la.ecc_ia ? la.ecc_ia.toFixed(2) : '',
         skipped: false,
         notes: la.notes || '',
       };
@@ -277,7 +277,7 @@ export default function BatchLotManagementModal({
           tag_number: la.animals?.tag_number || 'S/N',
           category_name: la.animals?.animal_categories?.name || 'Matriz',
           pregnancy_status: hasDgRecorded ? (la.pregnancy_status as 'prenha' | 'vazia') : 'pendente',
-          ecc_dg: la.ecc_dg ? la.ecc_dg.toFixed(2) : '3.00',
+          ecc_dg: la.ecc_dg ? la.ecc_dg.toFixed(2) : '',
           notes: la.notes || '',
         };
       })

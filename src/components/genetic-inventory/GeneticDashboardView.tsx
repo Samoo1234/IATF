@@ -112,7 +112,8 @@ export default function GeneticDashboardView({
             {metrics.totalSemenDoses.toLocaleString('pt-BR')}
           </p>
           <span className="text-[10px] text-emerald-400 font-medium flex items-center gap-1">
-            <CheckCircle2 className="w-3 h-3" /> Em estoque físico
+            <CheckCircle2 className="w-3 h-3" />
+            Próp.: {metrics.ownSemenDoses.toLocaleString('pt-BR')} • Custódia: {metrics.clientCustodySemenDoses.toLocaleString('pt-BR')}
           </span>
         </div>
 
@@ -126,7 +127,7 @@ export default function GeneticDashboardView({
             {metrics.totalEmbryoDoses.toLocaleString('pt-BR')}
           </p>
           <span className="text-[10px] text-purple-400 font-medium">
-            Criopreservados
+            Próp.: {metrics.ownEmbryoDoses.toLocaleString('pt-BR')} • Custódia: {metrics.clientCustodyEmbryoDoses.toLocaleString('pt-BR')}
           </span>
         </div>
 

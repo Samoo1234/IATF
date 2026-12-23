@@ -33,7 +33,11 @@ export async function getInventoryDashboardMetrics(
   if (!orgId || !farmId) {
     return {
       totalSemenDoses: 0,
+      ownSemenDoses: 0,
+      clientCustodySemenDoses: 0,
       totalEmbryoDoses: 0,
+      ownEmbryoDoses: 0,
+      clientCustodyEmbryoDoses: 0,
       activeTanksCount: 0,
       lowStockItemsCount: 0,
       tanksBelowNitrogenCount: 0,
@@ -49,11 +53,12 @@ export async function getInventoryDashboardMetrics(
 
   const supabase = createClient();
 
-  // 1. Total doses por tipo
+  // 1. Total doses por tipo e custódia (próprio vs cliente)
   const { data: balances } = await supabase
     .from('genetic_inventory_balances')
     .select(`
       quantity_available,
+      owner_client_id,
       tank_id,
       genetic_material_batches (
         genetic_materials (
@@ -64,13 +69,18 @@ export async function getInventoryDashboardMetrics(
     .eq('farm_id', farmId);
 
   let totalSemen = 0;
+  let ownSemen = 0;
+  let clientSemen = 0;
   let totalEmbryo = 0;
+  let ownEmbryo = 0;
+  let clientEmbryo = 0;
   let lowStockCount = 0;
 
   const tankDosesMap = new Map<string, number>();
 
   interface BalanceMetricRow {
     quantity_available: number;
+    owner_client_id?: string | null;
     tank_id: string;
     genetic_material_batches?: {
       genetic_materials?: {
@@ -81,11 +91,16 @@ export async function getInventoryDashboardMetrics(
 
   (balances as unknown as BalanceMetricRow[] || []).forEach((b) => {
     const qty = b.quantity_available || 0;
+    const isClient = Boolean(b.owner_client_id);
     const type = b.genetic_material_batches?.genetic_materials?.type;
     if (type === 'EMBRYO') {
       totalEmbryo += qty;
+      if (isClient) clientEmbryo += qty;
+      else ownEmbryo += qty;
     } else {
       totalSemen += qty;
+      if (isClient) clientSemen += qty;
+      else ownSemen += qty;
     }
 
     if (qty > 0 && qty < 10) {
@@ -187,7 +202,11 @@ export async function getInventoryDashboardMetrics(
 
   const result: InventoryDashboardMetrics = {
     totalSemenDoses: totalSemen,
+    ownSemenDoses: ownSemen,
+    clientCustodySemenDoses: clientSemen,
     totalEmbryoDoses: totalEmbryo,
+    ownEmbryoDoses: ownEmbryo,
+    clientCustodyEmbryoDoses: clientEmbryo,
     activeTanksCount: activeTanks.length,
     lowStockItemsCount: lowStockCount,
     tanksBelowNitrogenCount: tanksBelowN2.length,
@@ -1116,6 +1135,79 @@ export async function getMovementHistory(
   }
 
   return (data || []) as unknown as InventoryMovement[];
+}
+
+/**
+ * Busca TODOS os movimentos do livro razão paginando em blocos de 1000 registros (.range),
+ * garantindo que exportações e auditorias nunca sejam truncadas silenciosamente em 100 linhas.
+ */
+export async function getAllMovementHistory(
+  farmId: string,
+  filters?: {
+    materialType?: GeneticMaterialType;
+    movementType?: string;
+    startDate?: string;
+    endDate?: string;
+  }
+): Promise<{ rows: InventoryMovement[]; error: string | null }> {
+  const supabase = createClient();
+  const pageSize = 1000;
+  let from = 0;
+  const allRows: InventoryMovement[] = [];
+
+  while (true) {
+    let query = supabase
+      .from('genetic_inventory_movements')
+      .select(`
+        *,
+        genetic_material_batches (
+          batch_number,
+          rack_code,
+          genetic_materials (
+            type,
+            sexing,
+            donor_name,
+            bulls (name, code, breeds (name)),
+            animals (tag_number, breeds (name)),
+            breeds (name)
+          )
+        ),
+        source_tank:semen_tanks!source_tank_id (name, number),
+        source_canister:semen_tank_canisters!source_canister_id (position_number, nickname),
+        dest_tank:semen_tanks!destination_tank_id (name, number),
+        dest_canister:semen_tank_canisters!destination_canister_id (position_number, nickname),
+        genetic_clients (name)
+      `)
+      .eq('farm_id', farmId)
+      .order('occurred_at', { ascending: false })
+      .range(from, from + pageSize - 1);
+
+    if (filters?.materialType) {
+      query = query.eq('material_type', filters.materialType);
+    }
+    if (filters?.movementType) {
+      query = query.eq('movement_type', filters.movementType);
+    }
+    if (filters?.startDate) {
+      query = query.gte('occurred_at', filters.startDate);
+    }
+    if (filters?.endDate) {
+      query = query.lte('occurred_at', filters.endDate);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      console.error('getAllMovementHistory error:', error);
+      return { rows: allRows, error: error.message };
+    }
+
+    const batch = (data || []) as unknown as InventoryMovement[];
+    allRows.push(...batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { rows: allRows, error: null };
 }
 
 // ============================================================

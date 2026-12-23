@@ -97,13 +97,13 @@ export default function AnimalManagementModal({
   const [selectedBullId, setSelectedBullId] = useState('');
   const [selectedBalanceId, setSelectedBalanceId] = useState('');
   const [inseminatorName, setInseminatorName] = useState('');
-  const [eccIa, setEccIa] = useState('3.00');
+  const [eccIa, setEccIa] = useState('');
   const [iaNotes, setIaNotes] = useState('');
 
   // Step DG Form — nunca inicia pré-selecionado como 'prenha'
   const [dgDate, setDgDate] = useState(getTodayDateString());
   const [pregnancyStatus, setPregnancyStatus] = useState<'prenha' | 'vazia' | 'inconclusivo' | ''>('');
-  const [eccDg, setEccDg] = useState('3.00');
+  const [eccDg, setEccDg] = useState('');
   const [dgNotes, setDgNotes] = useState('');
 
   useEffect(() => {

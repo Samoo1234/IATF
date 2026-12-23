@@ -40,7 +40,7 @@ import {
   type ManagementEvent,
   type Veterinarian,
 } from '@/lib/db';
-import { getTodayDateString, addDaysToDateString, formatDateBR, getDaysDifference, compareLotCodes } from '@/lib/dateUtils';
+import { getTodayDateString, addDaysToDateString, formatDateBR, formatPregnancyRate, getDaysDifference, compareLotCodes } from '@/lib/dateUtils';
 import {
   Layers,
   Plus,
@@ -287,7 +287,7 @@ export default function LotsPage() {
       { code: 'D0', name: 'D0 - Implante & Benzoato', day_offset: 0 },
       { code: 'D9', name: 'D9 - Retirada & Indutores', day_offset: 9 },
       { code: 'IA', name: 'IA - Inseminação Artificial', day_offset: 11 },
-      { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 41 },
+      { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 44 },
     ];
   };
 
@@ -329,7 +329,7 @@ export default function LotsPage() {
     const withdrawalCode = days === 10 ? 'D8' : 'D9';
     const withdrawalName = `${withdrawalCode} - Retirada & Indutores`;
     const iaOffset = days === 10 ? 10 : 11;
-    const dgOffset = days === 10 ? 40 : 41;
+    const dgOffset = days === 10 ? 43 : 44;
     const withdrawalCompleted = editingProtocolLot
       ? managementEvents.some(
           (e) =>
@@ -1524,8 +1524,8 @@ export default function LotsPage() {
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className={`text-xs font-semibold border px-2.5 py-1 rounded-lg flex items-center gap-1 ${statusInfo.color}`}>
-                      {lot.pregnancy_rate > 0 ? (
-                        <><CheckCircle2 className="w-3 h-3" /> {lot.pregnancy_rate.toFixed(1)}%</>
+                      {lot.pregnancy_rate !== null ? (
+                        <><CheckCircle2 className="w-3 h-3" /> {formatPregnancyRate(lot.pregnancies, lot.diagnosed_qty ?? (lot.pregnancies + lot.empty_count))}</>
                       ) : (
                         <><Clock className="w-3 h-3" /> {statusInfo.label}</>
                       )}
@@ -1776,7 +1776,7 @@ export default function LotsPage() {
                   <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800 col-span-2 sm:col-span-1">
                     <span className="text-slate-500 text-[10px] block">TAXA PRENHEZ</span>
                     <span className="font-bold text-emerald-400">
-                      {lot.pregnancy_rate.toFixed(1).replace('.', ',')}%
+                      {formatPregnancyRate(lot.pregnancies, lot.diagnosed_qty ?? (lot.pregnancies + lot.empty_count))}
                     </span>
                   </div>
                 </div>
@@ -1786,7 +1786,7 @@ export default function LotsPage() {
                   <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
                     <div
                       className="bg-linear-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-500"
-                      style={{ width: `${lot.pregnancy_rate}%` }}
+                      style={{ width: `${lot.pregnancy_rate ?? 0}%` }}
                     />
                   </div>
                 )}
@@ -1944,7 +1944,7 @@ export default function LotsPage() {
                 { label: 'INSEMINADAS', value: selectedLot.inseminated_qty, color: 'text-sky-400' },
                 { label: 'PRENHAS', value: selectedLot.pregnancies, color: 'text-emerald-400' },
                 { label: 'VAZIAS', value: selectedLot.empty_count, color: 'text-slate-400' },
-                { label: 'TAXA PRENHEZ', value: `${selectedLot.pregnancy_rate.toFixed(1).replace('.', ',')}%`, color: 'text-emerald-400' },
+                { label: 'TAXA PRENHEZ', value: formatPregnancyRate(selectedLot.pregnancies, selectedLot.diagnosed_qty ?? (selectedLot.pregnancies + selectedLot.empty_count)), color: 'text-emerald-400' },
               ].map((m) => (
                 <div key={m.label} className="bg-slate-950 p-3 rounded-xl border border-slate-800">
                   <span className="text-slate-400 block text-[10px]">{m.label}</span>

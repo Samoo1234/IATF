@@ -81,7 +81,11 @@ export default function EstoqueSemenPage() {
   const [loading, setLoading] = useState(true);
   const [metrics, setMetrics] = useState<InventoryDashboardMetrics>({
     totalSemenDoses: 0,
+    ownSemenDoses: 0,
+    clientCustodySemenDoses: 0,
     totalEmbryoDoses: 0,
+    ownEmbryoDoses: 0,
+    clientCustodyEmbryoDoses: 0,
     activeTanksCount: 0,
     lowStockItemsCount: 0,
     tanksBelowNitrogenCount: 0,

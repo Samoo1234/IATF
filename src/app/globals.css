@@ -234,8 +234,9 @@ html:not(.dark) * {
     position: static !important;
   }
 
-  /* Mostra somente o container de impressão da Ficha no topo da página */
-  #printable-ficha-final {
+  /* Mostra somente o container de impressão da Ficha ou Comprovante no topo da página */
+  #printable-ficha-final,
+  #printable-receipt {
     display: block !important;
     visibility: visible !important;
     position: static !important;

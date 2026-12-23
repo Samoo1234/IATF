@@ -4,18 +4,20 @@ import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { 
   getLotCategoryReports, 
   getCategorySummaryReports, 
+  getReproductiveMetrics,
   getLots, 
   getSemenBatches, 
   getVeterinarians, 
   type LotCategoryStat, 
   type CategorySummaryStat, 
+  type ReproductiveMetricsReport,
   type LotStat, 
   type SemenBatch, 
   type Veterinarian 
 } from '@/lib/db';
 import { useActiveFarm } from '@/context/FarmContext';
 import { useActiveSeason } from '@/context/SeasonContext';
-import { getTodayDateString } from '@/lib/dateUtils';
+import { getTodayDateString, formatPregnancyRate } from '@/lib/dateUtils';
 import { 
   FileText, 
   Printer, 
@@ -64,6 +66,8 @@ export default function ReportsPage() {
   // Dados carregados
   const [lotCatData, setLotCatData] = useState<LotCategoryStat[]>([]);
   const [catSummaryData, setCatSummaryData] = useState<CategorySummaryStat[]>([]);
+  const [reproMetrics, setReproMetrics] = useState<ReproductiveMetricsReport | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   const [lots, setLots] = useState<LotStat[]>([]);
   const [semenBatches, setSemenBatches] = useState<SemenBatch[]>([]);
   const [veterinarians, setVeterinarians] = useState<Veterinarian[]>([]);
@@ -87,9 +91,10 @@ export default function ReportsPage() {
       const targetFarm = selectedFarmId === 'all' ? undefined : selectedFarmId;
       const targetSeason = selectedSeasonId === 'all' ? undefined : selectedSeasonId;
 
-      const [lc, cs, l, s, v] = await Promise.all([
+      const [lc, cs, rm, l, s, v] = await Promise.all([
         getLotCategoryReports(forceRefresh, targetFarm, targetSeason),
         getCategorySummaryReports(forceRefresh, targetFarm, targetSeason),
+        getReproductiveMetrics({ farmId: targetFarm, seasonId: targetSeason }),
         getLots(forceRefresh, targetFarm),
         getSemenBatches(),
         getVeterinarians(),
@@ -97,6 +102,8 @@ export default function ReportsPage() {
 
       setLotCatData(lc);
       setCatSummaryData(cs);
+      setReproMetrics(rm.data);
+      setMetricsError(rm.error);
       setLots(l);
       setSemenBatches(s);
       setVeterinarians(v);
@@ -156,9 +163,10 @@ export default function ReportsPage() {
       categories: LotCategoryStat[];
       subtotalFemales: number;
       subtotalInseminated: number;
+      subtotalDiagnosed: number;
       subtotalPregnant: number;
       subtotalEmpty: number;
-      subtotalRate: number;
+      subtotalRate: number | null;
     }>();
 
     filteredLotCatData.forEach((item) => {
@@ -175,9 +183,10 @@ export default function ReportsPage() {
           categories: [],
           subtotalFemales: 0,
           subtotalInseminated: 0,
+          subtotalDiagnosed: 0,
           subtotalPregnant: 0,
           subtotalEmpty: 0,
-          subtotalRate: 0,
+          subtotalRate: null,
         });
       }
 
@@ -185,13 +194,14 @@ export default function ReportsPage() {
       lotGroup.categories.push(item);
       lotGroup.subtotalFemales += item.total_females;
       lotGroup.subtotalInseminated += item.inseminated_qty;
+      lotGroup.subtotalDiagnosed += item.diagnosed_qty;
       lotGroup.subtotalPregnant += item.pregnant_qty;
       lotGroup.subtotalEmpty += item.empty_qty;
     });
 
-    // Calcular subtotal rates
+    // Calcular subtotal rates usando diagnosticadas como denominador único
     map.forEach((g) => {
-      g.subtotalRate = g.subtotalInseminated > 0 ? (g.subtotalPregnant / g.subtotalInseminated) * 100 : 0;
+      g.subtotalRate = g.subtotalDiagnosed > 0 ? (g.subtotalPregnant / g.subtotalDiagnosed) * 100 : null;
     });
 
     return Array.from(map.values());
@@ -201,21 +211,22 @@ export default function ReportsPage() {
   const overallStats = useMemo(() => {
     const totalFemales = filteredLotCatData.reduce((s, i) => s + i.total_females, 0);
     const totalInseminated = filteredLotCatData.reduce((s, i) => s + i.inseminated_qty, 0);
+    const totalDiagnosed = filteredLotCatData.reduce((s, i) => s + i.diagnosed_qty, 0);
     const totalPregnant = filteredLotCatData.reduce((s, i) => s + i.pregnant_qty, 0);
     const totalEmpty = filteredLotCatData.reduce((s, i) => s + i.empty_qty, 0);
-    const overallRate = totalInseminated > 0 ? (totalPregnant / totalInseminated) * 100 : 0;
+    const overallRate = totalDiagnosed > 0 ? (totalPregnant / totalDiagnosed) * 100 : null;
 
     // Estatísticas de Primíparas respeitando filtros globais
     const primiparaItems = filteredLotCatData.filter((i) => i.category_name.toLowerCase().includes('primípara'));
-    const primiparaInsem = primiparaItems.reduce((s, i) => s + i.inseminated_qty, 0);
+    const primiparaDiag = primiparaItems.reduce((s, i) => s + i.diagnosed_qty, 0);
     const primiparaPreg = primiparaItems.reduce((s, i) => s + i.pregnant_qty, 0);
-    const primiparaRate = primiparaInsem > 0 ? (primiparaPreg / primiparaInsem) * 100 : 0;
+    const primiparaRate = primiparaDiag > 0 ? (primiparaPreg / primiparaDiag) * 100 : null;
 
     // Melhor categoria
     let bestCatName = '-';
-    let bestCatRate = 0;
+    let bestCatRate = -1;
     catSummaryData.forEach((cs) => {
-      if (cs.inseminated_qty >= 2 && cs.pregnancy_rate > bestCatRate) {
+      if (cs.diagnosed_qty >= 2 && cs.pregnancy_rate !== null && cs.pregnancy_rate > bestCatRate) {
         bestCatRate = cs.pregnancy_rate;
         bestCatName = cs.category_name;
       }
@@ -224,14 +235,15 @@ export default function ReportsPage() {
     return {
       totalFemales,
       totalInseminated,
+      totalDiagnosed,
       totalPregnant,
       totalEmpty,
       overallRate,
-      primiparaInsem,
+      primiparaDiag,
       primiparaPreg,
       primiparaRate,
       bestCatName,
-      bestCatRate,
+      bestCatRate: bestCatRate >= 0 ? bestCatRate : null,
     };
   }, [filteredLotCatData, catSummaryData]);
 
@@ -260,9 +272,10 @@ export default function ReportsPage() {
         'Categoria Animal': item.category_name,
         'Fêmeas Sincronizadas': item.total_females,
         'Inseminadas': item.inseminated_qty,
+        'Diagnosticadas': item.diagnosed_qty,
         'Prenhas': item.pregnant_qty,
         'Vazias': item.empty_qty,
-        'Taxa de Concepção (%)': item.pregnancy_rate,
+        'Taxa de Concepção': formatPregnancyRate(item.pregnant_qty, item.diagnosed_qty),
         'ECC Médio IA': item.avg_ecc_ia !== null ? item.avg_ecc_ia : '-',
         'ECC Médio DG': item.avg_ecc_dg !== null ? item.avg_ecc_dg : '-',
       }));
@@ -271,11 +284,12 @@ export default function ReportsPage() {
     } else if (activeTab === 'comparativo_categoria') {
       const dataRows = catSummaryData.map((c) => ({
         'Categoria Animal': c.category_name,
-        'Total Fêmeas': c.total_females,
+        'Total Participações': c.total_females,
         'Inseminadas': c.inseminated_qty,
+        'Diagnosticadas': c.diagnosed_qty,
         'Prenhas': c.pregnant_qty,
         'Vazias': c.empty_qty,
-        'Taxa de Concepção (%)': c.pregnancy_rate,
+        'Taxa de Concepção': formatPregnancyRate(c.pregnant_qty, c.diagnosed_qty),
         'ECC Médio na IA': c.avg_ecc_ia !== null ? c.avg_ecc_ia : '-',
         'Qtd. de Lotes Participantes': c.lots_count,
       }));
@@ -289,11 +303,12 @@ export default function ReportsPage() {
         'Início D0': l.start_date,
         'Data IA': l.ia_planned_date || '-',
         'Data DG': l.dg_planned_date || '-',
-        'Trabalhadas': l.worked_qty,
+        'Participações': l.worked_qty,
         'Inseminadas': l.inseminated_qty,
+        'Diagnosticadas': l.diagnosed_qty ?? (l.pregnancies + l.empty_count),
         'Prenhas': l.pregnancies,
         'Vazias': l.empty_count,
-        'Taxa (%)': Number(l.pregnancy_rate.toFixed(2)),
+        'Taxa': formatPregnancyRate(l.pregnancies, l.diagnosed_qty ?? (l.pregnancies + l.empty_count)),
         'Status': l.status,
       }));
 
@@ -456,10 +471,10 @@ export default function ReportsPage() {
             <TrendingUp className="w-4 h-4 text-emerald-400" />
           </div>
           <p className="text-2xl font-black text-emerald-400 font-mono">
-            {overallStats.overallRate.toFixed(1)}%
+            {formatPregnancyRate(overallStats.totalPregnant, overallStats.totalDiagnosed)}
           </p>
           <span className="text-[10px] text-slate-400 font-medium block">
-            {overallStats.totalPregnant} prenhas / {overallStats.totalEmpty} vazias
+            {overallStats.totalPregnant} prenhas / {overallStats.totalEmpty} vazias • {overallStats.totalDiagnosed} diag.
           </span>
         </div>
 
@@ -469,11 +484,11 @@ export default function ReportsPage() {
             <span>Primíparas (1ª Cria)</span>
             <HeartPulse className="w-4 h-4 text-amber-400" />
           </div>
-          <p className="text-2xl font-black text-amber-400 font-mono">
-            {overallStats.primiparaRate > 0 ? `${overallStats.primiparaRate.toFixed(1)}%` : '-'}
+          <p className="text-xl font-black text-amber-400 font-mono">
+            {formatPregnancyRate(overallStats.primiparaPreg, overallStats.primiparaDiag)}
           </p>
           <span className="text-[10px] text-slate-400 font-medium block">
-            {overallStats.primiparaPreg}/{overallStats.primiparaInsem} fêmeas prenhas
+            sobre diagnosticadas da categoria
           </span>
         </div>
 
@@ -487,7 +502,7 @@ export default function ReportsPage() {
             {overallStats.bestCatName}
           </p>
           <span className="text-[10px] text-cyan-400 font-bold font-mono block">
-            {overallStats.bestCatRate > 0 ? `${overallStats.bestCatRate.toFixed(1)}% de prenhez` : '-'}
+            {overallStats.bestCatRate !== null ? `${overallStats.bestCatRate.toFixed(1).replace('.', ',')}% de prenhez` : '— (0/0)'}
           </span>
         </div>
 
@@ -603,9 +618,12 @@ export default function ReportsPage() {
                           <React.Fragment key={lotGroup.lot_id}>
                             {/* Linhas de cada Categoria dentro do Lote */}
                             {lotGroup.categories.map((cat, idx) => {
-                              let badgeColor = 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
-                              if (cat.pregnancy_rate < 35) badgeColor = 'bg-rose-500/15 text-rose-400 border-rose-500/30';
-                              else if (cat.pregnancy_rate < 48) badgeColor = 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+                              let badgeColor = 'bg-slate-800 text-slate-400 border-slate-700';
+                              if (cat.pregnancy_rate !== null) {
+                                badgeColor = 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+                                if (cat.pregnancy_rate < 35) badgeColor = 'bg-rose-500/15 text-rose-400 border-rose-500/30';
+                                else if (cat.pregnancy_rate < 48) badgeColor = 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+                              }
 
                               return (
                                 <tr key={`${lotGroup.lot_id}_${cat.category_id}`} className="hover:bg-slate-800/40 transition-colors">
@@ -657,7 +675,7 @@ export default function ReportsPage() {
                                   {/* Taxa de Prenhez com Badge */}
                                   <td className="p-3 text-right">
                                     <span className={`px-2 py-0.5 rounded border text-[11px] font-black ${badgeColor}`}>
-                                      {cat.pregnancy_rate.toFixed(1)}%
+                                      {formatPregnancyRate(cat.pregnant_qty, cat.diagnosed_qty)}
                                     </span>
                                   </td>
 
@@ -682,7 +700,7 @@ export default function ReportsPage() {
                               <td className="p-2.5 text-right text-emerald-400">{lotGroup.subtotalPregnant}</td>
                               <td className="p-2.5 text-right text-slate-400">{lotGroup.subtotalEmpty}</td>
                               <td className="p-2.5 text-right font-black text-emerald-400">
-                                {lotGroup.subtotalRate.toFixed(1)}%
+                                {formatPregnancyRate(lotGroup.subtotalPregnant, lotGroup.subtotalDiagnosed)}
                               </td>
                               <td className="p-2.5 text-right text-slate-500">-</td>
                             </tr>
@@ -699,7 +717,7 @@ export default function ReportsPage() {
                           <td className="p-3.5 text-right text-emerald-400">{overallStats.totalPregnant}</td>
                           <td className="p-3.5 text-right text-slate-400">{overallStats.totalEmpty}</td>
                           <td className="p-3.5 text-right text-emerald-400 text-sm">
-                            {overallStats.overallRate.toFixed(1)}%
+                            {formatPregnancyRate(overallStats.totalPregnant, overallStats.totalDiagnosed)}
                           </td>
                           <td className="p-3.5 text-right">-</td>
                         </tr>
@@ -739,7 +757,8 @@ export default function ReportsPage() {
                             let fillColor = '#10b981'; // emerald
                             if (entry.category_name.toLowerCase().includes('primípara')) fillColor = '#f59e0b'; // amber
                             else if (entry.category_name.toLowerCase().includes('novilha')) fillColor = '#06b6d4'; // cyan
-                            else if (entry.pregnancy_rate < 35) fillColor = '#f43f5e'; // rose
+                            else if (entry.pregnancy_rate !== null && entry.pregnancy_rate < 35) fillColor = '#f43f5e'; // rose
+                            else if (entry.pregnancy_rate === null) fillColor = '#475569';
                             return <Cell key={entry.category_name} fill={fillColor} />;
                           })}
                         </Bar>
@@ -772,7 +791,7 @@ export default function ReportsPage() {
                             <p className="text-[11px] text-slate-400">{c.lots_count} lotes participantes</p>
                           </div>
                           <span className={`text-xl font-black font-mono ${accentText}`}>
-                            {c.pregnancy_rate.toFixed(1)}%
+                            {formatPregnancyRate(c.pregnant_qty, c.diagnosed_qty)}
                           </span>
                         </div>
 
@@ -845,7 +864,7 @@ export default function ReportsPage() {
                         <td className="p-3 text-right text-emerald-400 font-bold">{lot.pregnancies}</td>
                         <td className="p-3 text-right text-slate-400">{lot.empty_count}</td>
                         <td className="p-3 text-right text-emerald-400 font-bold">
-                          {lot.pregnancy_rate.toFixed(1)}%
+                          {formatPregnancyRate(lot.pregnancies, lot.diagnosed_qty ?? (lot.pregnancies + lot.empty_count))}
                         </td>
                         <td className="p-3 text-center font-sans">
                           <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
@@ -907,6 +926,74 @@ export default function ReportsPage() {
               </div>
             )}
           </>
+        )}
+
+        {/* Breakdowns do Servidor (Fonte Única: Touro, Inseminador, Faixa ECC, Perda P4) */}
+        {!loading && metricsError && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2 print:hidden">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Erro ao consultar métricas consolidadas do servidor: {metricsError}</span>
+          </div>
+        )}
+        {!loading && reproMetrics && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-4 border-t border-slate-800/80 print:hidden">
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-300 uppercase">
+                <span>Prenhez por Touro</span>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {reproMetrics.summary.unique_animals} únicas / {reproMetrics.summary.lot_participations} part.
+                </span>
+              </div>
+              <div className="space-y-1 text-[11px] max-h-40 overflow-y-auto">
+                {reproMetrics.by_bull.map((row) => (
+                  <div key={`${row.bull_id || 'none'}-${row.bull_name}`} className="flex justify-between gap-2">
+                    <span className="text-slate-300 truncate">{row.bull_name}</span>
+                    <span className="font-mono text-emerald-400 shrink-0">
+                      {formatPregnancyRate(row.pregnant_qty, row.diagnosed_qty)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-300 uppercase">
+                <span>Prenhez por Inseminador</span>
+                <span className="text-[10px] font-mono text-amber-400">
+                  P4: {reproMetrics.summary.p4_losses_qty} perda(s)
+                </span>
+              </div>
+              <div className="space-y-1 text-[11px] max-h-40 overflow-y-auto">
+                {reproMetrics.by_inseminator.map((row) => (
+                  <div key={row.inseminator_key} className="flex justify-between gap-2">
+                    <span className="text-slate-300 truncate">{row.inseminator_name}</span>
+                    <span className="font-mono text-emerald-400 shrink-0">
+                      {formatPregnancyRate(row.pregnant_qty, row.diagnosed_qty)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-300 uppercase">
+                <span>Prenhez por Faixa de ECC</span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  Média: {reproMetrics.summary.avg_ecc_ia !== null ? reproMetrics.summary.avg_ecc_ia.toFixed(2) : '—'} ({reproMetrics.summary.ecc_ia_measured_count} med.)
+                </span>
+              </div>
+              <div className="space-y-1 text-[11px]">
+                {reproMetrics.by_ecc_band.map((row) => (
+                  <div key={row.ecc_band} className="flex justify-between gap-2">
+                    <span className="text-slate-300">{row.ecc_band}</span>
+                    <span className="font-mono text-emerald-400 shrink-0">
+                      {formatPregnancyRate(row.pregnant_qty, row.diagnosed_qty)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* 6. Assinatura e Rodapé Oficial para Laudo Técnico / Impressão */}

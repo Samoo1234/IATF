@@ -10,14 +10,24 @@ import {
   Database,
   RefreshCw,
   Trash2,
+  ShieldCheck,
 } from 'lucide-react';
 import { useActiveFarm } from '@/context/FarmContext';
 import {
-  createAnimal,
-  getAnimalCategories,
-  getBreeds,
-  getProperties,
+  importAnimalsBatch,
+  importSemenBatch,
+  type BatchImportResult,
 } from '@/lib/db';
+
+type ImportMode = 'animals' | 'semen';
+
+const LIMITS = {
+  maxBytes: 5 * 1024 * 1024, // 5 MB
+  maxSheets: 20,
+  maxRows: 2000,
+  maxCols: 50,
+  maxCellChars: 500,
+};
 
 interface ParsedAnimalRow {
   rowNumber: number;
@@ -25,6 +35,20 @@ interface ParsedAnimalRow {
   categoryName: string;
   breedName: string;
   propertyName: string;
+  notes: string;
+  valid: boolean;
+  error?: string;
+}
+
+interface ParsedSemenRow {
+  rowNumber: number;
+  bullName: string;
+  batchNumber: string;
+  tankNumber: string;
+  canisterPosition: string;
+  quantity: string;
+  sexing: string;
+  ownerClientName: string;
   notes: string;
   valid: boolean;
   error?: string;
@@ -38,32 +62,61 @@ function normalizeHeader(value: unknown): string {
     .trim();
 }
 
+function readCellText(cell: ExcelJS.Cell): string {
+  const raw = cell.text ?? (cell.value !== null && cell.value !== undefined ? String(cell.value) : '');
+  const trimmed = String(raw).trim();
+  if (trimmed.length > LIMITS.maxCellChars) {
+    throw new Error(`Célula excede o limite de ${LIMITS.maxCellChars} caracteres.`);
+  }
+  return trimmed;
+}
+
+async function computeFileHash(buffer: ArrayBuffer): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 32);
+  }
+  return `size-${buffer.byteLength}-${Date.now()}`;
+}
+
 export default function ImportPage() {
   const { activeFarmId, activeFarm } = useActiveFarm();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [mode, setMode] = useState<ImportMode>('animals');
+  const [atomicMode, setAtomicMode] = useState(true);
   const [fileName, setFileName] = useState<string>('');
+  const [fileHash, setFileHash] = useState<string>('');
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
-  const [rows, setRows] = useState<ParsedAnimalRow[]>([]);
+  const [unsupportedColumns, setUnsupportedColumns] = useState<string[]>([]);
+  const [animalRows, setAnimalRows] = useState<ParsedAnimalRow[]>([]);
+  const [semenRows, setSemenRows] = useState<ParsedSemenRow[]>([]);
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [importResult, setImportResult] = useState<{
-    imported: number;
-    skipped: number;
-    errors: string[];
-  } | null>(null);
+  const [importResult, setImportResult] = useState<BatchImportResult | null>(null);
 
   const isFarmFrozen = activeFarm?.status === 'frozen';
 
-  const parseWorksheet = (worksheet: ExcelJS.Worksheet): ParsedAnimalRow[] => {
+  const parseAnimalWorksheet = (worksheet: ExcelJS.Worksheet): { rows: ParsedAnimalRow[]; unsupported: string[] } => {
+    if (worksheet.rowCount > LIMITS.maxRows + 20) {
+      throw new Error(`Planilha excede o limite máximo de ${LIMITS.maxRows} linhas.`);
+    }
+    if (worksheet.columnCount > LIMITS.maxCols) {
+      throw new Error(`Planilha excede o limite máximo de ${LIMITS.maxCols} colunas.`);
+    }
+
     let headerRowIdx = -1;
     let colTag = -1;
     let colCategory = -1;
     let colBreed = -1;
     let colProperty = -1;
     let colNotes = -1;
+    const unsupported: string[] = [];
 
     const maxScan = Math.min(worksheet.rowCount, 20);
     for (let r = 1; r <= maxScan; r++) {
@@ -71,13 +124,14 @@ export default function ImportPage() {
       const values = row.values as unknown[];
       if (!Array.isArray(values)) continue;
 
+      const candidateUnsupported: string[] = [];
+      let foundTag = -1;
       for (let c = 1; c < values.length; c++) {
-        const h = normalizeHeader(values[c]);
+        const rawHeader = String(values[c] ?? '').trim();
+        const h = normalizeHeader(rawHeader);
         if (!h) continue;
-        if (
-          colTag === -1 &&
-          (h.includes('brinco') || h.includes('numero da femea') || h === 'tag' || h === 'animal' || h === 'identificacao')
-        ) {
+        if (foundTag === -1 && (h.includes('brinco') || h.includes('numero da femea') || h === 'tag' || h === 'animal' || h === 'identificacao')) {
+          foundTag = c;
           colTag = c;
           headerRowIdx = r;
         } else if (colCategory === -1 && h.includes('categoria')) {
@@ -88,15 +142,18 @@ export default function ImportPage() {
           colProperty = c;
         } else if (colNotes === -1 && (h.includes('obs') || h.includes('nota'))) {
           colNotes = c;
+        } else {
+          candidateUnsupported.push(rawHeader);
         }
       }
-      if (headerRowIdx !== -1) break;
+      if (foundTag !== -1) {
+        unsupported.push(...candidateUnsupported);
+        break;
+      }
     }
 
     if (headerRowIdx === -1 || colTag === -1) {
-      throw new Error(
-        'Não foi possível localizar a coluna de identificação do animal (ex: "Brinco" ou "Número da fêmea") nas primeiras 20 linhas da aba.'
-      );
+      throw new Error('Coluna de identificação do animal ("Brinco" ou "Número da fêmea") não encontrada nas primeiras 20 linhas.');
     }
 
     const parsed: ParsedAnimalRow[] = [];
@@ -104,35 +161,137 @@ export default function ImportPage() {
 
     for (let r = headerRowIdx + 1; r <= worksheet.rowCount; r++) {
       const row = worksheet.getRow(r);
-      const rawTag = String(row.getCell(colTag).text || row.getCell(colTag).value || '').trim();
+      const rawTag = readCellText(row.getCell(colTag));
       if (!rawTag) continue;
+
+      if (parsed.length >= LIMITS.maxRows) {
+        throw new Error(`Limite excedido: máximo de ${LIMITS.maxRows} registros por importação.`);
+      }
 
       const upperTag = rawTag.toUpperCase();
       const isDuplicate = seenTags.has(upperTag);
       seenTags.add(upperTag);
 
-      const categoryName =
-        colCategory > 0 ? String(row.getCell(colCategory).text || row.getCell(colCategory).value || '').trim() : '';
-      const breedName =
-        colBreed > 0 ? String(row.getCell(colBreed).text || row.getCell(colBreed).value || '').trim() : '';
-      const propertyName =
-        colProperty > 0 ? String(row.getCell(colProperty).text || row.getCell(colProperty).value || '').trim() : '';
-      const notes =
-        colNotes > 0 ? String(row.getCell(colNotes).text || row.getCell(colNotes).value || '').trim() : '';
-
       parsed.push({
         rowNumber: r,
         tagNumber: rawTag,
-        categoryName,
-        breedName,
-        propertyName,
-        notes,
-        valid: !isDuplicate && rawTag.length > 0,
-        error: isDuplicate ? 'Brinco duplicado na planilha' : undefined,
+        categoryName: colCategory > 0 ? readCellText(row.getCell(colCategory)) : '',
+        breedName: colBreed > 0 ? readCellText(row.getCell(colBreed)) : '',
+        propertyName: colProperty > 0 ? readCellText(row.getCell(colProperty)) : '',
+        notes: colNotes > 0 ? readCellText(row.getCell(colNotes)) : '',
+        valid: !isDuplicate && rawTag.length <= 100,
+        error: isDuplicate ? 'Brinco duplicado na planilha' : rawTag.length > 100 ? 'Brinco excede 100 caracteres' : undefined,
       });
     }
 
-    return parsed;
+    return { rows: parsed, unsupported };
+  };
+
+  const parseSemenWorksheet = (worksheet: ExcelJS.Worksheet): { rows: ParsedSemenRow[]; unsupported: string[] } => {
+    if (worksheet.rowCount > LIMITS.maxRows + 20) {
+      throw new Error(`Planilha excede o limite máximo de ${LIMITS.maxRows} linhas.`);
+    }
+    if (worksheet.columnCount > LIMITS.maxCols) {
+      throw new Error(`Planilha excede o limite máximo de ${LIMITS.maxCols} colunas.`);
+    }
+
+    let headerRowIdx = -1;
+    let colBull = -1;
+    let colBatch = -1;
+    let colTank = -1;
+    let colCanister = -1;
+    let colQty = -1;
+    let colSexing = -1;
+    let colClient = -1;
+    let colNotes = -1;
+    const unsupported: string[] = [];
+
+    const maxScan = Math.min(worksheet.rowCount, 20);
+    for (let r = 1; r <= maxScan; r++) {
+      const row = worksheet.getRow(r);
+      const values = row.values as unknown[];
+      if (!Array.isArray(values)) continue;
+
+      const candidateUnsupported: string[] = [];
+      let foundBull = -1;
+      for (let c = 1; c < values.length; c++) {
+        const rawHeader = String(values[c] ?? '').trim();
+        const h = normalizeHeader(rawHeader);
+        if (!h) continue;
+        if (foundBull === -1 && (h.includes('touro') || h === 'bull')) {
+          foundBull = c;
+          colBull = c;
+          headerRowIdx = r;
+        } else if (colBatch === -1 && (h.includes('partida') || h.includes('batch'))) {
+          colBatch = c;
+        } else if (colTank === -1 && (h.includes('botijao') || h.includes('tank'))) {
+          colTank = c;
+        } else if (colCanister === -1 && (h.includes('caneca') || h.includes('canister'))) {
+          colCanister = c;
+        } else if (colQty === -1 && (h.includes('qtd') || h.includes('quant') || h.includes('doses'))) {
+          colQty = c;
+        } else if (colSexing === -1 && h.includes('sexag')) {
+          colSexing = c;
+        } else if (colClient === -1 && (h.includes('cliente') || h.includes('proprietario'))) {
+          colClient = c;
+        } else if (colNotes === -1 && (h.includes('obs') || h.includes('nota'))) {
+          colNotes = c;
+        } else {
+          candidateUnsupported.push(rawHeader);
+        }
+      }
+      if (foundBull !== -1) {
+        unsupported.push(...candidateUnsupported);
+        break;
+      }
+    }
+
+    if (headerRowIdx === -1 || colBull === -1 || colBatch === -1 || colTank === -1 || colCanister === -1 || colQty === -1) {
+      throw new Error('Colunas obrigatórias de sêmen não encontradas: Touro, Partida, Botijão, Caneca e Quantidade.');
+    }
+
+    const parsed: ParsedSemenRow[] = [];
+    for (let r = headerRowIdx + 1; r <= worksheet.rowCount; r++) {
+      const row = worksheet.getRow(r);
+      const bullName = readCellText(row.getCell(colBull));
+      const batchNumber = readCellText(row.getCell(colBatch));
+      const tankNumber = readCellText(row.getCell(colTank));
+      const canisterPosition = readCellText(row.getCell(colCanister));
+      const quantity = readCellText(row.getCell(colQty));
+      if (!bullName && !batchNumber && !tankNumber && !quantity) continue;
+
+      if (parsed.length >= LIMITS.maxRows) {
+        throw new Error(`Limite excedido: máximo de ${LIMITS.maxRows} registros por importação.`);
+      }
+
+      const qtyNum = Number(quantity);
+      const canNum = Number(canisterPosition);
+      const sexing = colSexing > 0 ? (readCellText(row.getCell(colSexing)).toLowerCase() || 'convencional') : 'convencional';
+
+      let err: string | undefined;
+      if (!bullName) err = 'Touro obrigatório';
+      else if (!batchNumber) err = 'Partida obrigatória';
+      else if (!tankNumber) err = 'Botijão obrigatório';
+      else if (!Number.isInteger(canNum) || canNum <= 0) err = 'Caneca inválida (> 0)';
+      else if (!Number.isInteger(qtyNum) || qtyNum <= 0) err = 'Quantidade inválida (> 0)';
+      else if (!['convencional', 'sexado_femea', 'sexado_macho'].includes(sexing)) err = 'Sexagem inválida';
+
+      parsed.push({
+        rowNumber: r,
+        bullName,
+        batchNumber,
+        tankNumber,
+        canisterPosition,
+        quantity,
+        sexing,
+        ownerClientName: colClient > 0 ? readCellText(row.getCell(colClient)) : '',
+        notes: colNotes > 0 ? readCellText(row.getCell(colNotes)) : '',
+        valid: !err,
+        error: err,
+      });
+    }
+
+    return { rows: parsed, unsupported };
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -141,25 +300,40 @@ export default function ImportPage() {
 
     setErrorMsg(null);
     setImportResult(null);
-    setRows([]);
+    setAnimalRows([]);
+    setSemenRows([]);
+    setUnsupportedColumns([]);
     setFileName(file.name);
     setIsParsing(true);
 
     try {
+      if (file.size > LIMITS.maxBytes) {
+        throw new Error(`Arquivo excede o limite de 5 MB (${(file.size / 1024 / 1024).toFixed(2)} MB).`);
+      }
       const arrayBuffer = await file.arrayBuffer();
+      const hash = await computeFileHash(arrayBuffer);
+      setFileHash(hash);
+
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(arrayBuffer);
 
       const names = workbook.worksheets.map((ws) => ws.name);
-      if (names.length === 0) {
-        throw new Error('A planilha não contém nenhuma aba legível.');
-      }
+      if (names.length === 0) throw new Error('A planilha não contém nenhuma aba legível.');
+      if (names.length > LIMITS.maxSheets) throw new Error(`Planilha excede o limite de ${LIMITS.maxSheets} abas.`);
 
       setSheetNames(names);
       const firstSheet = workbook.worksheets[0];
       setSelectedSheet(firstSheet.name);
-      const parsed = parseWorksheet(firstSheet);
-      setRows(parsed);
+
+      if (mode === 'animals') {
+        const res = parseAnimalWorksheet(firstSheet);
+        setAnimalRows(res.rows);
+        setUnsupportedColumns(res.unsupported);
+      } else {
+        const res = parseSemenWorksheet(firstSheet);
+        setSemenRows(res.rows);
+        setUnsupportedColumns(res.unsupported);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao ler o arquivo Excel (.xlsx).');
     } finally {
@@ -173,13 +347,7 @@ export default function ImportPage() {
       return;
     }
     if (isFarmFrozen) {
-      setErrorMsg('Esta fazenda está congelada e não permite novos cadastros.');
-      return;
-    }
-
-    const validRows = rows.filter((r) => r.valid);
-    if (validRows.length === 0) {
-      setErrorMsg('Nenhuma linha válida para importar.');
+      setErrorMsg('Esta fazenda está congelada e não permite importações.');
       return;
     }
 
@@ -188,44 +356,43 @@ export default function ImportPage() {
     setImportResult(null);
 
     try {
-      const [categories, breeds, properties] = await Promise.all([
-        getAnimalCategories(),
-        getBreeds(),
-        getProperties(false, activeFarmId),
-      ]);
+      const importKey = `${mode}:${activeFarmId}:${fileHash}`;
+      const result =
+        mode === 'animals'
+          ? await importAnimalsBatch({
+              farmId: activeFarmId,
+              importKey,
+              atomic: atomicMode,
+              rows: animalRows.map((r) => ({
+                row_number: r.rowNumber,
+                tag_number: r.tagNumber,
+                category_name: r.categoryName || undefined,
+                breed_name: r.breedName || undefined,
+                property_name: r.propertyName || undefined,
+                notes: r.notes || undefined,
+              })),
+            })
+          : await importSemenBatch({
+              farmId: activeFarmId,
+              importKey,
+              atomic: atomicMode,
+              rows: semenRows.map((r) => ({
+                row_number: r.rowNumber,
+                bull_name: r.bullName,
+                batch_number: r.batchNumber,
+                tank_number: r.tankNumber,
+                canister_position: r.canisterPosition,
+                quantity: r.quantity,
+                sexing: r.sexing,
+                owner_client_name: r.ownerClientName || undefined,
+                notes: r.notes || undefined,
+              })),
+            });
 
-      const catMap = new Map(categories.map((c) => [normalizeHeader(c.name), c.id]));
-      const breedMap = new Map(breeds.map((b) => [normalizeHeader(b.name), b.id]));
-      const propMap = new Map(properties.map((p) => [normalizeHeader(p.name), p.id]));
-
-      let imported = 0;
-      let skipped = 0;
-      const errors: string[] = [];
-
-      for (const item of validRows) {
-        try {
-          const res = await createAnimal({
-            farm_id: activeFarmId,
-            tag_number: item.tagNumber,
-            category_id: catMap.get(normalizeHeader(item.categoryName)) || undefined,
-            breed_id: breedMap.get(normalizeHeader(item.breedName)) || undefined,
-            property_id: propMap.get(normalizeHeader(item.propertyName)) || undefined,
-            reproductive_status: 'vazia',
-          });
-
-          if (res.success) {
-            imported++;
-          } else {
-            skipped++;
-            errors.push(`Linha ${item.rowNumber} (${item.tagNumber}): ${res.error || 'falha ao cadastrar'}`);
-          }
-        } catch (err) {
-          skipped++;
-          errors.push(`Linha ${item.rowNumber} (${item.tagNumber}): ${err instanceof Error ? err.message : 'erro desconhecido'}`);
-        }
+      setImportResult(result);
+      if (result.fatal_error) {
+        setErrorMsg(result.fatal_error);
       }
-
-      setImportResult({ imported, skipped, errors });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Falha ao executar importação.');
     } finally {
@@ -235,16 +402,20 @@ export default function ImportPage() {
 
   const handleReset = () => {
     setFileName('');
+    setFileHash('');
     setSheetNames([]);
     setSelectedSheet('');
-    setRows([]);
+    setUnsupportedColumns([]);
+    setAnimalRows([]);
+    setSemenRows([]);
     setErrorMsg(null);
     setImportResult(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const validCount = rows.filter((r) => r.valid).length;
-  const invalidCount = rows.length - validCount;
+  const totalRows = mode === 'animals' ? animalRows.length : semenRows.length;
+  const validCount = mode === 'animals' ? animalRows.filter((r) => r.valid).length : semenRows.filter((r) => r.valid).length;
+  const invalidCount = totalRows - validCount;
 
   return (
     <div className="space-y-6">
@@ -252,14 +423,12 @@ export default function ImportPage() {
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">
             <Upload className="w-6 h-6 text-emerald-400" />
-            Importador de Matrizes (Excel .xlsx)
+            Importador Transacional &amp; Idempotente (.xlsx)
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Carregue uma planilha <span className="text-emerald-400 font-semibold font-mono">.xlsx</span> com colunas como{' '}
-            <span className="font-mono text-slate-200">Brinco / Número da fêmea</span>,{' '}
-            <span className="font-mono text-slate-200">Categoria</span>,{' '}
-            <span className="font-mono text-slate-200">Raça</span> e{' '}
-            <span className="font-mono text-slate-200">Retiro</span> para importar diretamente na fazenda ativa ({activeFarm?.name || 'nenhuma selecionada'}).
+            Validação no servidor (org, fazenda, papel e atomicidade) para{' '}
+            <strong className="text-slate-200">{activeFarm?.name || 'nenhuma fazenda selecionada'}</strong>.
+            Limites: 5 MB • 20 abas • 2.000 linhas • 50 colunas • 500 chars/célula.
           </p>
         </div>
         {fileName && (
@@ -272,10 +441,51 @@ export default function ImportPage() {
         )}
       </div>
 
+      {/* Mode Switch */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('animals');
+              handleReset();
+            }}
+            className={`px-4 py-2 rounded-lg font-bold cursor-pointer ${
+              mode === 'animals' ? 'bg-emerald-600 text-slate-950' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Matrizes (Animais)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('semen');
+              handleReset();
+            }}
+            className={`px-4 py-2 rounded-lg font-bold cursor-pointer ${
+              mode === 'semen' ? 'bg-emerald-600 text-slate-950' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Estoque de Sêmen (Partidas)
+          </button>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={atomicMode}
+            onChange={(e) => setAtomicMode(e.target.checked)}
+            className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+          />
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+          Modo atômico (se houver erro em qualquer linha, nada é gravado)
+        </label>
+      </div>
+
       {isFarmFrozen && (
         <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          A fazenda ativa está congelada. Descongele-a em Cadastros para habilitar importações.
+          A fazenda ativa está congelada e não permite importações.
         </div>
       )}
 
@@ -286,18 +496,28 @@ export default function ImportPage() {
         </div>
       )}
 
+      {unsupportedColumns.length > 0 && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs space-y-1">
+          <p className="font-bold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            Colunas não suportadas detectadas (não serão descartadas silenciosamente):
+          </p>
+          <p className="font-mono text-[11px]">{unsupportedColumns.join(', ')}</p>
+        </div>
+      )}
+
       <div className="glass-card p-8 rounded-2xl border border-dashed border-slate-700 bg-slate-900/40 text-center space-y-4">
         <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto">
           <FileSpreadsheet className="w-8 h-8" />
         </div>
         <div>
           <h3 className="text-lg font-bold text-white">
-            {fileName ? fileName : 'Selecione uma planilha Excel (.xlsx)'}
+            {fileName || `Selecione uma planilha .xlsx (${mode === 'animals' ? 'Brinco, Categoria, Raça, Retiro, Obs' : 'Touro, Partida, Botijão, Caneca, Quantidade, Sexagem, Cliente, Obs'})`}
           </h3>
           <p className="text-xs text-slate-400 mt-1">
             {sheetNames.length > 0
-              ? `Aba analisada: ${selectedSheet} (${rows.length} registros lidos)`
-              : 'O processamento e a pré-visualização ocorrem localmente antes de gravar no banco.'}
+              ? `Aba analisada: ${selectedSheet} • ${totalRows} registros • Chave idempotente: ${fileHash.slice(0, 12)}`
+              : 'Reimportar exatamente a mesma planilha é idempotente e não duplica registros ou doses.'}
           </p>
         </div>
 
@@ -325,78 +545,136 @@ export default function ImportPage() {
         </label>
       </div>
 
-      {rows.length > 0 && (
+      {totalRows > 0 && (
         <div className="space-y-4">
           <div className="glass-card p-6 rounded-2xl border border-slate-800 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Database className="w-5 h-5 text-emerald-400" />
-                Pré-visualização ({validCount} válidos • {invalidCount} ignorados)
+                Pré-visualização ({validCount} válidos • {invalidCount} com erro)
               </h3>
               <button
                 onClick={handleImport}
-                disabled={isImporting || validCount === 0 || isFarmFrozen || !activeFarmId}
+                disabled={isImporting || totalRows === 0 || isFarmFrozen || !activeFarmId}
                 className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-2 cursor-pointer"
               >
                 {isImporting ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin" /> Importando...
+                    <RefreshCw className="w-4 h-4 animate-spin" /> Validando no Servidor...
                   </>
                 ) : (
-                  <>Importar {validCount} Matrizes</>
+                  <>Executar Importação ({totalRows} linhas)</>
                 )}
               </button>
             </div>
 
             <div className="overflow-x-auto max-h-80 border border-slate-800 rounded-xl">
-              <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-950 text-[10px] uppercase text-slate-400 sticky top-0">
-                  <tr>
-                    <th className="p-2.5">Linha</th>
-                    <th className="p-2.5">Brinco</th>
-                    <th className="p-2.5">Categoria</th>
-                    <th className="p-2.5">Raça</th>
-                    <th className="p-2.5">Retiro</th>
-                    <th className="p-2.5">Validação</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {rows.slice(0, 100).map((r) => (
-                    <tr key={`${r.rowNumber}-${r.tagNumber}`} className="hover:bg-slate-900/60">
-                      <td className="p-2.5 font-mono text-slate-500">{r.rowNumber}</td>
-                      <td className="p-2.5 font-mono font-bold text-white">{r.tagNumber}</td>
-                      <td className="p-2.5">{r.categoryName || '-'}</td>
-                      <td className="p-2.5">{r.breedName || '-'}</td>
-                      <td className="p-2.5">{r.propertyName || '-'}</td>
-                      <td className="p-2.5">
-                        {r.valid ? (
-                          <span className="text-emerald-400 font-semibold">OK</span>
-                        ) : (
-                          <span className="text-rose-400 font-semibold">{r.error}</span>
-                        )}
-                      </td>
+              {mode === 'animals' ? (
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="bg-slate-950 text-[10px] uppercase text-slate-400 sticky top-0">
+                    <tr>
+                      <th className="p-2.5">Linha</th>
+                      <th className="p-2.5">Brinco</th>
+                      <th className="p-2.5">Categoria</th>
+                      <th className="p-2.5">Raça</th>
+                      <th className="p-2.5">Retiro</th>
+                      <th className="p-2.5">Validação</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {animalRows.slice(0, 100).map((r) => (
+                      <tr key={`${r.rowNumber}-${r.tagNumber}`} className="hover:bg-slate-900/60">
+                        <td className="p-2.5 font-mono text-slate-500">{r.rowNumber}</td>
+                        <td className="p-2.5 font-mono font-bold text-white">{r.tagNumber}</td>
+                        <td className="p-2.5">{r.categoryName || '—'}</td>
+                        <td className="p-2.5">{r.breedName || '—'}</td>
+                        <td className="p-2.5">{r.propertyName || '—'}</td>
+                        <td className="p-2.5">
+                          {r.valid ? (
+                            <span className="text-emerald-400 font-semibold">OK</span>
+                          ) : (
+                            <span className="text-rose-400 font-semibold">{r.error}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="bg-slate-950 text-[10px] uppercase text-slate-400 sticky top-0">
+                    <tr>
+                      <th className="p-2.5">Linha</th>
+                      <th className="p-2.5">Touro</th>
+                      <th className="p-2.5">Partida</th>
+                      <th className="p-2.5">Botijão/Caneca</th>
+                      <th className="p-2.5">Qtd</th>
+                      <th className="p-2.5">Custódia</th>
+                      <th className="p-2.5">Validação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {semenRows.slice(0, 100).map((r) => (
+                      <tr key={`${r.rowNumber}-${r.batchNumber}`} className="hover:bg-slate-900/60">
+                        <td className="p-2.5 font-mono text-slate-500">{r.rowNumber}</td>
+                        <td className="p-2.5 font-bold text-white">{r.bullName}</td>
+                        <td className="p-2.5 font-mono text-amber-400">{r.batchNumber}</td>
+                        <td className="p-2.5 font-mono">{r.tankNumber} / #{r.canisterPosition}</td>
+                        <td className="p-2.5 font-mono">{r.quantity}</td>
+                        <td className="p-2.5">{r.ownerClientName || 'Próprio'}</td>
+                        <td className="p-2.5">
+                          {r.valid ? (
+                            <span className="text-emerald-400 font-semibold">OK</span>
+                          ) : (
+                            <span className="text-rose-400 font-semibold">{r.error}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
-            {rows.length > 100 && (
+            {totalRows > 100 && (
               <p className="text-[11px] text-slate-500">
-                Exibindo as primeiras 100 linhas de {rows.length} registros lidos.
+                Pré-visualização mostra as primeiras 100 linhas de {totalRows} registros (todas serão enviadas ao servidor).
               </p>
             )}
           </div>
 
           {importResult && (
-            <div className="glass-card p-5 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 space-y-2">
-              <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
-                <CheckCircle2 className="w-5 h-5" />
-                Importação finalizada: {importResult.imported} cadastrada(s), {importResult.skipped} ignorada(s).
+            <div
+              className={`glass-card p-5 rounded-2xl border space-y-2 ${
+                importResult.atomic_aborted || !importResult.success
+                  ? 'border-rose-500/30 bg-rose-950/15'
+                  : 'border-emerald-500/30 bg-emerald-950/15'
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2 font-bold text-sm ${
+                  importResult.atomic_aborted || !importResult.success ? 'text-rose-400' : 'text-emerald-400'
+                }`}
+              >
+                {importResult.atomic_aborted || !importResult.success ? (
+                  <AlertTriangle className="w-5 h-5" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+                <span>
+                  {importResult.atomic_aborted
+                    ? `Importação abortada atomicamente (0 gravados) — ${importResult.errors.length} erro(s) encontrado(s).`
+                    : importResult.idempotent_replay
+                    ? `Reimportação idempotente: planilha já processada anteriormente (0 duplicações).`
+                    : `Importação concluída: ${importResult.inserted} inserido(s), ${importResult.existing} já existente(s), ${importResult.errors.length} erro(s).`}
+                </span>
               </div>
               {importResult.errors.length > 0 && (
-                <ul className="text-xs text-rose-300 list-disc pl-5 space-y-1 max-h-32 overflow-y-auto">
-                  {importResult.errors.slice(0, 20).map((e, idx) => (
-                    <li key={idx}>{e}</li>
+                <ul className="text-xs text-rose-300 list-disc pl-5 space-y-1 max-h-40 overflow-y-auto">
+                  {importResult.errors.slice(0, 50).map((e, idx) => (
+                    <li key={idx}>
+                      Linha {e.row_number}
+                      {e.tag_number ? ` (${e.tag_number})` : ''}: {e.error}
+                    </li>
                   ))}
                 </ul>
               )}

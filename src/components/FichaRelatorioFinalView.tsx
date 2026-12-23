@@ -17,6 +17,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { exportFichaRelatorioFinalExcel } from '@/lib/excelFichaRelatorioExport';
+import { formatPregnancyRate } from '@/lib/dateUtils';
 
 interface Props {
   farms: { id: string; name: string }[];
@@ -100,36 +101,39 @@ export default function FichaRelatorioFinalView({
     fetchAnimals();
   }, [selectedLotId, lots, farms, orgName]);
 
-  // Estatísticas calculadas da ficha
+  // Estatísticas calculadas da ficha (definição única: prenhas ÷ diagnosticadas × 100)
   const stats = useMemo(() => {
     const total = animals.length;
     let prenhas = 0;
     let vazias = 0;
-    const porTouro: Record<string, { total: number; prenhas: number }> = {};
-    const porCategoria: Record<string, { total: number; prenhas: number }> = {};
+    const porTouro: Record<string, { total: number; diagnosed: number; prenhas: number }> = {};
+    const porCategoria: Record<string, { total: number; diagnosed: number; prenhas: number }> = {};
 
     animals.forEach((a) => {
       const st = (a.pregnancy_status || '').toLowerCase();
       const isPrenha = st.includes('prenh') || a.pregnancy_status === 'PRENHA' || a.pregnancy_status === 'P';
       const isVazia = st.includes('vazi') || st === 'v';
+      const isDiag = isPrenha || isVazia;
 
       if (isPrenha) prenhas++;
       else if (isVazia) vazias++;
 
-      const touroNome = a.bulls?.name || 'Não Informado';
-      if (!porTouro[touroNome]) porTouro[touroNome] = { total: 0, prenhas: 0 };
+      const touroNome = a.bulls?.name || 'Não informado';
+      if (!porTouro[touroNome]) porTouro[touroNome] = { total: 0, diagnosed: 0, prenhas: 0 };
       porTouro[touroNome].total++;
+      if (isDiag) porTouro[touroNome].diagnosed++;
       if (isPrenha) porTouro[touroNome].prenhas++;
 
-      const catNome = a.animals?.animal_categories?.name || 'Não Classificada';
-      if (!porCategoria[catNome]) porCategoria[catNome] = { total: 0, prenhas: 0 };
+      const catNome = a.animals?.animal_categories?.name || 'Não informada';
+      if (!porCategoria[catNome]) porCategoria[catNome] = { total: 0, diagnosed: 0, prenhas: 0 };
       porCategoria[catNome].total++;
+      if (isDiag) porCategoria[catNome].diagnosed++;
       if (isPrenha) porCategoria[catNome].prenhas++;
     });
 
     const diagnosticadas = prenhas + vazias;
     const taxa = diagnosticadas > 0 ? (prenhas / diagnosticadas) * 100 : 0;
-    return { total, prenhas, vazias, taxa, porTouro, porCategoria };
+    return { total, diagnosticadas, prenhas, vazias, taxa, porTouro, porCategoria };
   }, [animals]);
 
   // Filtro de animais
@@ -196,11 +200,11 @@ export default function FichaRelatorioFinalView({
 
         return {
           seq: index + 1,
-          tagNumber: a.animals?.tag_number || 'SN',
-          category: a.animals?.animal_categories?.name || 'MULTÍPARA',
-          property: a.animals?.properties?.name || 'SEDE',
-          bullName: a.bulls?.name || 'Rep. Touro',
-          breed: a.bulls?.breeds?.name || 'N.E',
+          tagNumber: a.animals?.tag_number || '—',
+          category: a.animals?.animal_categories?.name || 'Não informada',
+          property: a.animals?.properties?.name || 'Não informado',
+          bullName: a.bulls?.name || 'Não informado',
+          breed: a.bulls?.breeds?.name || '—',
           iaDate: currentLotIaDate,
           diagnostico: isPrenha ? 'PRENHA' : isVazia ? 'Não Prenha ' : 'Pendente',
           dgDate: currentLotDgDate,
@@ -465,19 +469,19 @@ export default function FichaRelatorioFinalView({
                       {idx + 1}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold">
-                      {a.animals?.tag_number || 'SN'}
+                      {a.animals?.tag_number || '—'}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold uppercase">
-                      {a.animals?.animal_categories?.name || 'MULTÍPARA'}
+                      {a.animals?.animal_categories?.name || 'Não informada'}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold uppercase">
-                      {a.animals?.properties?.name || 'SEDE'}
+                      {a.animals?.properties?.name || 'Não informado'}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold">
-                      {a.bulls?.name || 'Rep. Touro'}
+                      {a.bulls?.name || 'Não informado'}
                     </td>
                     <td className="border border-black py-1 px-1 text-center font-bold uppercase">
-                      {a.bulls?.breeds?.name || 'N.E'}
+                      {a.bulls?.breeds?.name || '—'}
                     </td>
                     <td className="border border-black py-1 px-2 text-center font-bold">
                       {currentLotIaDate}
@@ -504,10 +508,11 @@ export default function FichaRelatorioFinalView({
             className="flex flex-wrap items-center justify-between gap-4 text-xs font-bold text-black border border-black p-2.5"
             style={{ backgroundColor: '#ffffff', color: '#000000', borderColor: '#000000' }}
           >
-            <div>Total Trabalhadas: <span>{stats.total}</span></div>
-            <div>Prenhas: <span>{stats.prenhas}</span> ({stats.taxa.toFixed(1)}%)</div>
-            <div>Não Prenhas: <span>{stats.vazias}</span> ({stats.total > 0 ? ((stats.vazias / stats.total) * 100).toFixed(1) : 0}%)</div>
-            <div>Taxa de Concepção: <span>{stats.taxa.toFixed(1)}%</span></div>
+            <div>Participações: <span>{stats.total}</span></div>
+            <div>Diagnosticadas: <span>{stats.diagnosticadas}</span></div>
+            <div>Prenhas: <span>{stats.prenhas}</span></div>
+            <div>Não Prenhas: <span>{stats.vazias}</span></div>
+            <div>Taxa de Concepção: <span>{formatPregnancyRate(stats.prenhas, stats.diagnosticadas)}</span></div>
           </div>
         </div>
       </div>

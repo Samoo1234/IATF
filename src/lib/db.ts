@@ -333,9 +333,12 @@ export interface LotStat {
   diagnosed_qty?: number;
   pregnancies: number;
   empty_count: number;
-  pregnancy_rate: number;
+  pregnancy_rate: number | null;
   pending_dg: number;
   notes?: string | null;
+  unique_animals_qty?: number;
+  farm_timezone?: string;
+  p4_losses_qty?: number;
 }
 
 export async function getLots(forceRefresh = false, farmId?: string): Promise<LotStat[]> {
@@ -3509,12 +3512,13 @@ export interface OrgMetrics {
   organization_id: string;
   active_lots: number;
   total_animals: number;
+  total_participations?: number;
   total_inseminations: number;
   total_pregnancies: number;
   total_empty: number;
   total_diagnoses: number;
   total_device_losses: number;
-  overall_pregnancy_rate: number;
+  overall_pregnancy_rate: number | null;
 }
 
 export async function getOrgMetrics(forceRefresh = false): Promise<OrgMetrics | null> {
@@ -4705,7 +4709,7 @@ async function createLotOffline(
     const iaStep = steps.find((s) => s.code === 'IA');
     const dgStep = steps.find((s) => s.code === 'DG');
     const iaDate = iaStep ? addDays(iaStep.day_offset) : addDays(11);
-    const dgDate = dgStep ? addDays(dgStep.day_offset) : addDays(41);
+    const dgDate = dgStep ? addDays(dgStep.day_offset) : addDays(44);
 
     // 4. Gravar lote no IndexedDB
     const lotId = crypto.randomUUID();
@@ -4765,7 +4769,7 @@ async function createLotOffline(
       { code: 'D0', name: 'D0 - Implante & Benzoato', day_offset: 0 },
       { code: 'D9', name: 'D9 - Retirada & Indutores', day_offset: 9 },
       { code: 'IA', name: 'IA - Inseminação Artificial', day_offset: 11 },
-      { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 41 },
+      { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 44 },
     ];
 
     for (const step of stepsToGenerate) {
@@ -5283,7 +5287,7 @@ function computeLotProtocolSchedule(
           { code: 'D0', name: 'D0 - Implante & Benzoato', day_offset: 0 },
           { code: 'D9', name: 'D9 - Retirada & Indutores', day_offset: 9 },
           { code: 'IA', name: 'IA - Inseminação Artificial', day_offset: 11 },
-          { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 41 },
+          { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 44 },
         ]
   )
     .slice()
@@ -5303,7 +5307,7 @@ function computeLotProtocolSchedule(
     d7Date: d7Step ? addDays(d7Step.day_offset) : null,
     d9Date: d8OrD9Step ? addDays(d8OrD9Step.day_offset) : addDays(9),
     iaDate: iaStep ? addDays(iaStep.day_offset) : addDays(11),
-    dgDate: dgStep ? addDays(dgStep.day_offset) : addDays(41),
+    dgDate: dgStep ? addDays(dgStep.day_offset) : addDays(44),
   };
 }
 
@@ -8438,11 +8442,14 @@ export interface LotCategoryStat {
   category_name: string;
   total_females: number;
   inseminated_qty: number;
+  diagnosed_qty: number;
   pregnant_qty: number;
   empty_qty: number;
-  pregnancy_rate: number;
+  pregnancy_rate: number | null;
   avg_ecc_ia: number | null;
+  ecc_ia_measured_count: number;
   avg_ecc_dg: number | null;
+  ecc_dg_measured_count: number;
 }
 
 export interface CategorySummaryStat {
@@ -8450,10 +8457,12 @@ export interface CategorySummaryStat {
   category_name: string;
   total_females: number;
   inseminated_qty: number;
+  diagnosed_qty: number;
   pregnant_qty: number;
   empty_qty: number;
-  pregnancy_rate: number;
+  pregnancy_rate: number | null;
   avg_ecc_ia: number | null;
+  ecc_ia_measured_count: number;
   lots_count: number;
 }
 
@@ -8463,6 +8472,8 @@ interface RawLotAnimalJoin {
   ecc_ia: number | null;
   ecc_dg: number | null;
   pregnancy_status: string | null;
+  cycle_state: string | null;
+  ia_executed_at: string | null;
   bull_id: string | null;
   semen_batch_id: string | null;
   inseminator_name: string | null;
@@ -8508,6 +8519,8 @@ export async function getLotCategoryReports(
       ecc_ia,
       ecc_dg,
       pregnancy_status,
+      cycle_state,
+      ia_executed_at,
       bull_id,
       semen_batch_id,
       inseminator_name,
@@ -8545,8 +8558,7 @@ export async function getLotCategoryReports(
   }
 
   const rawList = (data || []) as unknown as RawLotAnimalJoin[];
-  
-  // Agrupar por lot_id + category_id
+
   const groupMap = new Map<string, {
     stat: LotCategoryStat;
     eccIaSum: number;
@@ -8561,7 +8573,7 @@ export async function getLotCategoryReports(
     const lot = item.iatf_lots;
     const cat = item.animals?.animal_categories;
     const catId = cat?.id || '00000000-0000-0000-0000-000000000000';
-    const catName = cat?.name || 'Não Definida';
+    const catName = cat?.name || 'Não definida';
     const groupKey = `${lot.id}_${catId}`;
 
     if (!groupMap.has(groupKey)) {
@@ -8571,21 +8583,24 @@ export async function getLotCategoryReports(
           lot_code: lot.code,
           lot_name: lot.name || null,
           farm_id: lot.farm_id,
-          farm_name: lot.farms?.name || 'Fazenda',
+          farm_name: lot.farms?.name || 'Não informado',
           season_id: lot.season_id,
           property_name: lot.properties?.name || null,
-          protocol_name: lot.protocols?.name || 'Protocolo Padrão',
+          protocol_name: lot.protocols?.name || 'Não informado',
           ia_date: lot.ia_planned_date || null,
           dg_date: lot.dg_planned_date || null,
           category_id: catId,
           category_name: catName,
           total_females: 0,
           inseminated_qty: 0,
+          diagnosed_qty: 0,
           pregnant_qty: 0,
           empty_qty: 0,
-          pregnancy_rate: 0,
+          pregnancy_rate: null,
           avg_ecc_ia: null,
+          ecc_ia_measured_count: 0,
           avg_ecc_dg: null,
+          ecc_dg_measured_count: 0,
         },
         eccIaSum: 0,
         eccIaCount: 0,
@@ -8597,11 +8612,9 @@ export async function getLotCategoryReports(
     const entry = groupMap.get(groupKey)!;
     entry.stat.total_females += 1;
 
-    const isInseminated = !!(
-      item.bull_id ||
-      item.semen_batch_id ||
-      item.inseminator_name ||
-      (item.pregnancy_status && item.pregnancy_status !== 'pendente')
+    const isInseminated = Boolean(
+      item.ia_executed_at ||
+      (item.cycle_state && ['inseminada', 'prenha', 'vazia_liberada', 'encerrada'].includes(item.cycle_state))
     );
     if (isInseminated) {
       entry.stat.inseminated_qty += 1;
@@ -8609,8 +8622,10 @@ export async function getLotCategoryReports(
 
     if (item.pregnancy_status === 'prenha') {
       entry.stat.pregnant_qty += 1;
+      entry.stat.diagnosed_qty += 1;
     } else if (item.pregnancy_status === 'vazia') {
       entry.stat.empty_qty += 1;
+      entry.stat.diagnosed_qty += 1;
     }
 
     if (item.ecc_ia !== null && item.ecc_ia !== undefined) {
@@ -8626,16 +8641,17 @@ export async function getLotCategoryReports(
 
   const result: LotCategoryStat[] = Array.from(groupMap.values()).map((entry) => {
     const { stat, eccIaSum, eccIaCount, eccDgSum, eccDgCount } = entry;
-    const rate = stat.inseminated_qty > 0 ? (stat.pregnant_qty / stat.inseminated_qty) * 100 : 0;
+    const rate = stat.diagnosed_qty > 0 ? Number(((stat.pregnant_qty / stat.diagnosed_qty) * 100).toFixed(2)) : null;
     return {
       ...stat,
-      pregnancy_rate: Number(rate.toFixed(2)),
+      pregnancy_rate: rate,
       avg_ecc_ia: eccIaCount > 0 ? Number((eccIaSum / eccIaCount).toFixed(2)) : null,
+      ecc_ia_measured_count: eccIaCount,
       avg_ecc_dg: eccDgCount > 0 ? Number((eccDgSum / eccDgCount).toFixed(2)) : null,
+      ecc_dg_measured_count: eccDgCount,
     };
   });
 
-  // Ordenar por código do lote e nome da categoria
   result.sort((a, b) => {
     if (a.lot_code !== b.lot_code) return a.lot_code.localeCompare(b.lot_code);
     return a.category_name.localeCompare(b.category_name);
@@ -8667,10 +8683,12 @@ export async function getCategorySummaryReports(
           category_name: item.category_name,
           total_females: 0,
           inseminated_qty: 0,
+          diagnosed_qty: 0,
           pregnant_qty: 0,
           empty_qty: 0,
-          pregnancy_rate: 0,
+          pregnancy_rate: null,
           avg_ecc_ia: null,
+          ecc_ia_measured_count: 0,
           lots_count: 0,
         },
         eccIaSum: 0,
@@ -8682,28 +8700,29 @@ export async function getCategorySummaryReports(
     const entry = catMap.get(item.category_name)!;
     entry.stat.total_females += item.total_females;
     entry.stat.inseminated_qty += item.inseminated_qty;
+    entry.stat.diagnosed_qty += item.diagnosed_qty;
     entry.stat.pregnant_qty += item.pregnant_qty;
     entry.stat.empty_qty += item.empty_qty;
     entry.uniqueLots.add(item.lot_id);
 
-    if (item.avg_ecc_ia !== null) {
-      entry.eccIaSum += item.avg_ecc_ia * item.total_females;
-      entry.eccIaCount += item.total_females;
+    if (item.avg_ecc_ia !== null && item.ecc_ia_measured_count > 0) {
+      entry.eccIaSum += item.avg_ecc_ia * item.ecc_ia_measured_count;
+      entry.eccIaCount += item.ecc_ia_measured_count;
     }
   }
 
   const result: CategorySummaryStat[] = Array.from(catMap.values()).map((entry) => {
     const { stat, eccIaSum, eccIaCount, uniqueLots } = entry;
-    const rate = stat.inseminated_qty > 0 ? (stat.pregnant_qty / stat.inseminated_qty) * 100 : 0;
+    const rate = stat.diagnosed_qty > 0 ? Number(((stat.pregnant_qty / stat.diagnosed_qty) * 100).toFixed(2)) : null;
     return {
       ...stat,
-      pregnancy_rate: Number(rate.toFixed(2)),
+      pregnancy_rate: rate,
       avg_ecc_ia: eccIaCount > 0 ? Number((eccIaSum / eccIaCount).toFixed(2)) : null,
+      ecc_ia_measured_count: eccIaCount,
       lots_count: uniqueLots.size,
     };
   });
 
-  // Ordenar para colocar Novilha -> Primípara -> Secundípara -> Multípara
   const orderRank: Record<string, number> = {
     'Novilha': 1,
     'Primípara': 2,
@@ -9518,11 +9537,8 @@ export async function executeBatchLotManagementDG(params: {
 
       for (const item of params.items) {
         const isPregnant = item.pregnancy_status === 'prenha';
-        let expectedParturition: string | null = null;
         const validIaDate = typeof baseIaDate === 'string' && baseIaDate ? baseIaDate : null;
-        if (isPregnant) {
-          expectedParturition = addDaysToDateString(validIaDate || params.executionDate, validIaDate ? 295 : 250);
-        }
+        const expectedParturition = isPregnant && validIaDate ? addDaysToDateString(validIaDate, 295) : null;
 
         const offlineStatus = item.pregnancy_status === 'inconclusivo' ? 'repeticao' : item.pregnancy_status;
         await syncEngine.recordOfflineLotAnimalDG(item.lot_animal_id, offlineStatus, item.ecc_dg || undefined, item.notes || null);
@@ -9628,10 +9644,7 @@ export async function executeBatchLotManagementDG(params: {
       emptyAnimalIds.push(item.animal_id);
     }
 
-    let expectedParturition: string | null = null;
-    if (isPregnant) {
-      expectedParturition = addDaysToDateString(baseIaDate || params.executionDate, baseIaDate ? 295 : 250);
-    }
+    const expectedParturition = isPregnant && baseIaDate ? addDaysToDateString(baseIaDate, 295) : null;
 
     lotAnimalsToUpdate.push({
       id: item.lot_animal_id,
@@ -9822,7 +9835,7 @@ async function ensureLotAnimalManagementsOnline(
     start_date: baseStart,
     d9_date: addDaysToDateString(baseStart, 9),
     ia_date: lot.ia_planned_date || addDaysToDateString(baseStart, 11),
-    dg_date: lot.dg_planned_date || addDaysToDateString(baseStart, 41),
+    dg_date: lot.dg_planned_date || addDaysToDateString(baseStart, 44),
     status: 'em_andamento',
     pregnancy_status: 'pendente',
     created_at: todayIso,
@@ -9871,7 +9884,7 @@ async function upsertOfflineLotAnimalMgmtStep(
     start_date: baseStart,
     d9_date: addDaysToDateString(baseStart, 9),
     ia_date: (lot?.ia_planned_date as string) || addDaysToDateString(baseStart, 11),
-    dg_date: (lot?.dg_planned_date as string) || addDaysToDateString(baseStart, 41),
+    dg_date: (lot?.dg_planned_date as string) || addDaysToDateString(baseStart, 44),
     status: 'em_andamento',
     pregnancy_status: 'pendente',
     created_at: todayIso,
@@ -10354,4 +10367,227 @@ export async function getCurrentUserRoleAndTenant(): Promise<{
     console.warn('getCurrentUserRoleAndTenant error:', e);
     return { role: null, orgName: null, userEmail: null, isMasterCria: false };
   }
+}
+
+// ============================================================
+// FASE 4: MÉTRICAS REPRODUTIVAS COMPARTILHADAS E IMPORTAÇÃO
+// ============================================================
+
+export interface ReproductiveMetricsBreakdownRow {
+  lot_participations: number;
+  inseminated_qty: number;
+  diagnosed_qty: number;
+  pregnant_qty: number;
+  empty_qty: number;
+  pregnancy_rate: number | null;
+}
+
+export interface ReproductiveMetricsReport {
+  scope: {
+    organization_id: string;
+    farm_id: string | null;
+    season_id: string | null;
+    date_from: string | null;
+    date_to: string | null;
+    unassigned_season_lots_count: number;
+  };
+  summary: {
+    unique_animals: number;
+    lot_participations: number;
+    inseminated_qty: number;
+    diagnosed_qty: number;
+    pregnant_qty: number;
+    empty_qty: number;
+    pending_dg: number;
+    pregnancy_rate: number | null;
+    avg_ecc_ia: number | null;
+    ecc_ia_measured_count: number;
+    avg_ecc_dg: number | null;
+    ecc_dg_measured_count: number;
+    p4_losses_qty: number;
+    p4_loss_rate: number | null;
+  };
+  by_lot: (ReproductiveMetricsBreakdownRow & {
+    lot_id: string;
+    lot_code: string;
+    lot_name: string | null;
+    farm_id: string;
+    farm_name: string | null;
+    farm_timezone: string;
+    season_id: string | null;
+    start_date: string | null;
+    ia_planned_date: string | null;
+    dg_planned_date: string | null;
+    unique_animals: number;
+    pending_dg: number;
+    avg_ecc_ia: number | null;
+    ecc_ia_measured_count: number;
+    p4_losses_qty: number;
+  })[];
+  by_category: (ReproductiveMetricsBreakdownRow & {
+    category_id: string | null;
+    category_name: string;
+    avg_ecc_ia: number | null;
+    ecc_ia_measured_count: number;
+    lots_count: number;
+  })[];
+  by_bull: (ReproductiveMetricsBreakdownRow & {
+    bull_id: string | null;
+    bull_name: string;
+  })[];
+  by_inseminator: (ReproductiveMetricsBreakdownRow & {
+    inseminator_key: string;
+    inseminator_name: string;
+  })[];
+  by_ecc_band: (ReproductiveMetricsBreakdownRow & {
+    ecc_band: string;
+  })[];
+}
+
+export async function getReproductiveMetrics(params: {
+  farmId?: string | null;
+  seasonId?: string | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}): Promise<{ data: ReproductiveMetricsReport | null; error: string | null }> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) return { data: null, error: 'Organização não identificada.' };
+
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_get_reproductive_metrics', {
+    p_organization_id: orgId,
+    p_farm_id: params.farmId && params.farmId !== 'all' ? params.farmId : null,
+    p_season_id: params.seasonId && params.seasonId !== 'all' ? params.seasonId : null,
+    p_date_from: params.dateFrom || null,
+    p_date_to: params.dateTo || null,
+  });
+
+  if (error) {
+    console.error('getReproductiveMetrics error:', error);
+    return { data: null, error: error.message };
+  }
+
+  return { data: data as ReproductiveMetricsReport, error: null };
+}
+
+export interface BatchImportResult {
+  success: boolean;
+  atomic_aborted: boolean;
+  idempotent_replay: boolean;
+  total_rows: number;
+  inserted: number;
+  existing: number;
+  errors: { row_number: number; tag_number?: string; error: string }[];
+  fatal_error?: string;
+}
+
+export async function importAnimalsBatch(params: {
+  farmId: string;
+  importKey: string;
+  rows: {
+    row_number: number;
+    tag_number: string;
+    category_name?: string;
+    breed_name?: string;
+    property_name?: string;
+    notes?: string;
+  }[];
+  atomic?: boolean;
+}): Promise<BatchImportResult> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) {
+    return {
+      success: false,
+      atomic_aborted: true,
+      idempotent_replay: false,
+      total_rows: params.rows.length,
+      inserted: 0,
+      existing: 0,
+      errors: [],
+      fatal_error: 'Organização não identificada.',
+    };
+  }
+
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_import_animals_batch', {
+    p_organization_id: orgId,
+    p_farm_id: params.farmId,
+    p_import_key: params.importKey,
+    p_rows: params.rows,
+    p_atomic: params.atomic ?? true,
+  });
+
+  if (error) {
+    return {
+      success: false,
+      atomic_aborted: true,
+      idempotent_replay: false,
+      total_rows: params.rows.length,
+      inserted: 0,
+      existing: 0,
+      errors: [],
+      fatal_error: error.message,
+    };
+  }
+
+  invalidateCache('animals');
+  invalidateCache('metrics');
+  return data as BatchImportResult;
+}
+
+export async function importSemenBatch(params: {
+  farmId: string;
+  importKey: string;
+  rows: {
+    row_number: number;
+    bull_name: string;
+    batch_number: string;
+    tank_number: string;
+    canister_position: number | string;
+    quantity: number | string;
+    sexing?: string;
+    owner_client_name?: string;
+    notes?: string;
+  }[];
+  atomic?: boolean;
+}): Promise<BatchImportResult> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) {
+    return {
+      success: false,
+      atomic_aborted: true,
+      idempotent_replay: false,
+      total_rows: params.rows.length,
+      inserted: 0,
+      existing: 0,
+      errors: [],
+      fatal_error: 'Organização não identificada.',
+    };
+  }
+
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_import_semen_batch', {
+    p_organization_id: orgId,
+    p_farm_id: params.farmId,
+    p_import_key: params.importKey,
+    p_rows: params.rows,
+    p_atomic: params.atomic ?? true,
+  });
+
+  if (error) {
+    return {
+      success: false,
+      atomic_aborted: true,
+      idempotent_replay: false,
+      total_rows: params.rows.length,
+      inserted: 0,
+      existing: 0,
+      errors: [],
+      fatal_error: error.message,
+    };
+  }
+
+  invalidateCache('gen_metrics');
+  invalidateCache('semen_batches');
+  return data as BatchImportResult;
 }

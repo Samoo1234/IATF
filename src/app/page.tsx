@@ -12,6 +12,7 @@ import {
 import { getGeneticInventoryBalancesByFarm } from '@/lib/services/geneticInventoryService';
 import { useActiveFarm } from '@/context/FarmContext';
 import { useActiveSeason } from '@/context/SeasonContext';
+import { formatPregnancyRate } from '@/lib/dateUtils';
 import {
   TrendingUp,
   CheckCircle2,
@@ -72,10 +73,15 @@ export default function DashboardPage() {
 
   const selectedFarm = activeFarm;
 
-  // Filtra lotes pela estação reprodutiva ativa quando selecionada
+  // Filtra lotes ESTRITAMENTE pela estação reprodutiva ativa quando selecionada (nunca inclui sem estação escondido)
   const seasonLots = useMemo(() => {
     if (!activeSeason?.id) return lots;
-    return lots.filter((l) => !l.season_id || l.season_id === activeSeason.id);
+    return lots.filter((l) => l.season_id === activeSeason.id);
+  }, [lots, activeSeason]);
+
+  const unassignedSeasonLotsCount = useMemo(() => {
+    if (!activeSeason?.id) return 0;
+    return lots.filter((l) => !l.season_id).length;
   }, [lots, activeSeason]);
 
   // Compute stats for each farm using accurate farm_id and trimmed name
@@ -88,7 +94,8 @@ export default function DashboardPage() {
       );
 
       const totalLots = farmLotsList.length;
-      const totalWorked = farmLotsList.reduce((acc, l) => acc + (l.worked_qty || 0), 0);
+      const totalParticipations = farmLotsList.reduce((acc, l) => acc + (l.worked_qty || 0), 0);
+      const totalUnique = farmLotsList.reduce((acc, l) => acc + (l.unique_animals_qty ?? l.worked_qty ?? 0), 0);
       const totalInseminated = farmLotsList.reduce((acc, l) => acc + (l.inseminated_qty || 0), 0);
       const totalDiagnosed = farmLotsList.reduce(
         (acc, l) => acc + (l.diagnosed_qty ?? (l.pregnancies + l.empty_count)),
@@ -97,10 +104,11 @@ export default function DashboardPage() {
       const totalPregnancies = farmLotsList.reduce((acc, l) => acc + (l.pregnancies || 0), 0);
       const totalEmpty = farmLotsList.reduce((acc, l) => acc + (l.empty_count || 0), 0);
       const totalPendingDg = farmLotsList.reduce((acc, l) => acc + (l.pending_dg || 0), 0);
+      const totalP4Losses = farmLotsList.reduce((acc, l) => acc + (l.p4_losses_qty || 0), 0);
 
-      // Taxa real de prenhez: sobre diagnosticadas se houver diagnósticos; senão 0
-      const rate = totalDiagnosed > 0 ? (totalPregnancies / totalDiagnosed) * 100 : 0;
-      
+      // Taxa real de prenhez: prenhas ÷ diagnosticadas × 100 (null quando diagnosticadas = 0)
+      const rate = totalDiagnosed > 0 ? (totalPregnancies / totalDiagnosed) * 100 : null;
+
       // Saldo de sêmen específico desta fazenda (no botijão da propriedade)
       const farmSemenBalance = farmBalances[farm.id] ?? 0;
       const dosesUsed = totalInseminated;
@@ -108,12 +116,14 @@ export default function DashboardPage() {
       return {
         farm,
         totalLots,
-        totalWorked,
+        totalWorked: totalParticipations,
+        totalUnique,
         totalInseminated,
         totalDiagnosed,
         totalPregnancies,
         totalEmpty,
         totalPendingDg,
+        totalP4Losses,
         rate,
         dosesUsed,
         semenBalance: farmSemenBalance,
@@ -159,32 +169,46 @@ export default function DashboardPage() {
   const activeFarmStat = farmStats.find((fs) => fs.farm.id === activeFarmId);
   const isFarmView = viewScope === 'farm' && activeFarmStat;
 
-  const overallRate = isFarmView
-    ? activeFarmStat.rate
-    : (metrics?.overall_pregnancy_rate ?? 0);
-
   const totalPregnancies = isFarmView
     ? activeFarmStat.totalPregnancies
-    : (metrics?.total_pregnancies ?? 0);
+    : (activeSeason?.id
+        ? seasonLots.reduce((acc, l) => acc + (l.pregnancies || 0), 0)
+        : (metrics?.total_pregnancies ?? 0));
 
   const totalDiagnoses = isFarmView
     ? activeFarmStat.totalDiagnosed
-    : (metrics?.total_diagnoses ?? 0);
+    : (activeSeason?.id
+        ? seasonLots.reduce((acc, l) => acc + (l.diagnosed_qty ?? (l.pregnancies + l.empty_count)), 0)
+        : (metrics?.total_diagnoses ?? 0));
 
-  const totalAnimals = isFarmView
+  const totalParticipations = isFarmView
     ? activeFarmStat.totalWorked
-    : (metrics?.total_animals ?? 0);
+    : (activeSeason?.id
+        ? seasonLots.reduce((acc, l) => acc + (l.worked_qty || 0), 0)
+        : (metrics?.total_participations ?? metrics?.total_animals ?? 0));
+
+  const totalUniqueAnimals = isFarmView
+    ? activeFarmStat.totalUnique
+    : (metrics?.total_animals ?? totalParticipations);
 
   const activeLotsCount = displayedLots.length;
   const totalInseminations = isFarmView
     ? activeFarmStat.totalInseminated
-    : (metrics?.total_inseminations ?? 0);
+    : (activeSeason?.id
+        ? seasonLots.reduce((acc, l) => acc + (l.inseminated_qty || 0), 0)
+        : (metrics?.total_inseminations ?? 0));
 
   const totalPendingDg = isFarmView
     ? activeFarmStat.totalPendingDg
     : displayedLots.reduce((acc, l) => acc + (l.pending_dg || 0), 0);
 
-  const deviceLosses = metrics?.total_device_losses ?? 0;
+  const deviceLosses = isFarmView
+    ? activeFarmStat.totalP4Losses
+    : (activeSeason?.id
+        ? seasonLots.reduce((acc, l) => acc + (l.p4_losses_qty || 0), 0)
+        : (metrics?.total_device_losses ?? 0));
+
+  const overallRateLabel = formatPregnancyRate(totalPregnancies, totalDiagnoses);
 
   return (
     <div className="space-y-6">
@@ -269,7 +293,7 @@ export default function DashboardPage() {
           </div>
           <div className="mt-3">
             <div className="text-3xl font-extrabold text-white tracking-tight">
-              {overallRate.toFixed(1)}%
+              {overallRateLabel}
             </div>
             <p className="text-xs font-medium text-emerald-400 mt-1 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -278,26 +302,28 @@ export default function DashboardPage() {
                   ? `${totalPregnancies} prenhas / ${totalDiagnoses} diagnosticadas`
                   : totalInseminations > 0
                     ? `${totalInseminations} inseminadas (aguardando DG)`
-                    : `${totalAnimals} matrizes em sincronização`}
+                    : `${totalParticipations} participações em sincronização`}
               </span>
             </p>
           </div>
         </div>
 
-        {/* KPI 2: Matrizes Trabalhadas */}
+        {/* KPI 2: Matrizes Únicas vs Participações */}
         <div className="glass-card p-5 rounded-2xl border border-slate-800 bg-slate-900/60">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Matrizes Trabalhadas</span>
+            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Matrizes Únicas</span>
             <div className="p-2 rounded-xl bg-blue-500/20 text-blue-400">
               <Dna className="w-5 h-5" />
             </div>
           </div>
           <div className="mt-3">
             <div className="text-3xl font-extrabold text-white tracking-tight">
-              {totalAnimals}
+              {totalUniqueAnimals}
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Em <strong className="text-slate-200">{activeLotsCount}</strong> lotes {selectedFarm ? 'da fazenda' : 'ativos'}
+              <strong className="text-slate-200">{totalParticipations}</strong> participações em{' '}
+              <strong className="text-slate-200">{activeLotsCount}</strong> lotes
+              {unassignedSeasonLotsCount > 0 ? ` • ${unassignedSeasonLotsCount} lote(s) sem estação fora do recorte` : ''}
             </p>
           </div>
         </div>
@@ -317,8 +343,8 @@ export default function DashboardPage() {
             <p className="text-xs text-purple-300 mt-1 font-medium">
               {totalDiagnoses > 0 || totalPendingDg > 0
                 ? `${totalDiagnoses} diagnosticadas • ${totalPendingDg} aguardando DG`
-                : totalAnimals > 0
-                  ? 'Manejo IA agendado no calendário'
+                : totalParticipations > 0
+                  ? 'Nenhuma IA executada ainda'
                   : 'Nenhum lote ativo'}
             </p>
           </div>
@@ -337,7 +363,7 @@ export default function DashboardPage() {
               {deviceLosses} <span className="text-sm font-normal text-slate-400">dispositivos</span>
             </div>
             <p className="text-xs text-amber-400 mt-1">
-              {totalAnimals > 0 ? ((deviceLosses / totalAnimals) * 100).toFixed(2) : '0.00'}% taxa de perda
+              {totalParticipations > 0 ? `${((deviceLosses / totalParticipations) * 100).toFixed(2)}% taxa de perda (fonte única)` : 'Sem participações no escopo'}
             </p>
           </div>
         </div>
@@ -419,14 +445,14 @@ export default function DashboardPage() {
 
                       <div className="text-left sm:text-right">
                         <div className="text-lg font-black text-emerald-400">
-                          {rate.toFixed(1)}%
+                          {formatPregnancyRate(totalPregnancies, totalDiagnosed)}
                         </div>
                         <span className="text-xs text-slate-400">
                           {totalDiagnosed > 0
                             ? `${totalPregnancies} prenhas / ${totalDiagnosed} diagnosticadas • ${totalLots} lotes`
                             : totalInseminated > 0
                               ? `${totalInseminated} inseminadas (aguardando DG) • ${totalLots} lotes`
-                              : `${totalWorked} matrizes programadas • ${totalLots} lotes`}
+                              : `${totalWorked} participações • ${totalLots} lotes`}
                         </span>
                       </div>
                     </div>
@@ -435,7 +461,7 @@ export default function DashboardPage() {
                     <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
                       <div
                         className="bg-linear-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-500"
-                        style={{ width: `${rate}%` }}
+                        style={{ width: `${rate ?? 0}%` }}
                       />
                     </div>
 
@@ -597,7 +623,7 @@ export default function DashboardPage() {
                     <div className="flex items-center justify-between">
                       <span className="font-extrabold text-sm text-white">{lot.code}</span>
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        {lot.pregnancy_rate.toFixed(1)}% Prenhez
+                        {formatPregnancyRate(lot.pregnancies, lot.diagnosed_qty ?? (lot.pregnancies + lot.empty_count))}
                       </span>
                     </div>
                     <div className="text-xs text-slate-400 space-y-0.5">
