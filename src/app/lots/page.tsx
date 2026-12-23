@@ -3514,8 +3514,9 @@ export default function LotsPage() {
         <BatchLotManagementModal
           isOpen={batchModalOpen}
           onClose={() => setBatchModalOpen(false)}
-          onSuccess={async () => {
-            showToast(`Manejo coletivo (${batchModalStep}) gravado com sucesso para o lote "${selectedLot.code}"!`);
+          onSuccess={async (savedStep) => {
+            const stepLabel = savedStep || batchModalStep;
+            showToast(`Manejo coletivo (${stepLabel}) gravado com sucesso para o lote "${selectedLot.code}"!`);
             await loadLots(true);
             if (selectedLotId) {
               const updated = await getLotAnimals(selectedLotId, true);

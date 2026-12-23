@@ -37,7 +37,7 @@ import {
 interface BatchLotManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void | Promise<void>;
+  onSuccess: (savedStep?: 'D0' | 'D9' | 'IA' | 'DG') => void | Promise<void>;
   lot: LotStat;
   lotAnimals: LotAnimal[];
   initialStepCode?: 'D0' | 'D7' | 'D8' | 'D9' | 'IA' | 'DG';
@@ -98,6 +98,7 @@ export default function BatchLotManagementModal({
   const [d0Responsible, setD0Responsible] = useState(lot.responsible_name || 'MV. DR. SAMOEL DUARTE');
   const [d0Notes, setD0Notes] = useState('');
   const [d0SelectedIds, setD0SelectedIds] = useState<string[]>([]);
+  const [d0ActiveIds, setD0ActiveIds] = useState<Set<string>>(() => new Set());
   const [d0SearchQuery, setD0SearchQuery] = useState('');
   const [d0FilterTab, setD0FilterTab] = useState<'all' | 'pending' | 'done'>('all');
 
@@ -108,6 +109,7 @@ export default function BatchLotManagementModal({
   const [d9Responsible, setD9Responsible] = useState(lot.responsible_name || 'MV. DR. SAMOEL DUARTE');
   const [d9Notes, setD9Notes] = useState('');
   const [d9SelectedIds, setD9SelectedIds] = useState<string[]>([]);
+  const [d9ActiveIds, setD9ActiveIds] = useState<Set<string>>(() => new Set());
   const [d9DeviceLossIds, setD9DeviceLossIds] = useState<string[]>([]);
   const [d9SearchQuery, setD9SearchQuery] = useState('');
   const [d9FilterTab, setD9FilterTab] = useState<'all' | 'pending' | 'done'>('all');
@@ -148,7 +150,9 @@ export default function BatchLotManagementModal({
   const [dgNotes, setDgNotes] = useState('');
   const [dgSearchQuery, setDgSearchQuery] = useState('');
   const [dgFilterTab, setDgFilterTab] = useState<'all' | 'pending' | 'diagnosed'>('all');
+  const [iaActiveIds, setIaActiveIds] = useState<Set<string>>(() => new Set());
   const [savedDgRowsMap, setSavedDgRowsMap] = useState<Record<string, boolean>>({});
+  const [dgActiveIds, setDgActiveIds] = useState<Set<string>>(() => new Set());
 
   // Row by row DG
   const [dgRows, setDgRows] = useState<
@@ -196,6 +200,7 @@ export default function BatchLotManagementModal({
       .filter((la) => Boolean(initialStepChecks?.[la.animal_id]?.['D0']))
       .map((la) => la.animal_id);
     setD0SelectedIds(initialD0Done);
+    setD0ActiveIds(new Set());
     setD0SearchQuery('');
     setD0FilterTab('all');
 
@@ -207,6 +212,7 @@ export default function BatchLotManagementModal({
       )
       .map((la) => la.animal_id);
     setD9SelectedIds(initialD9Done);
+    setD9ActiveIds(new Set());
     setD9DeviceLossIds([]);
     setD9SearchQuery('');
     setD9FilterTab('all');
@@ -238,6 +244,7 @@ export default function BatchLotManagementModal({
       };
     });
     setIaRows(mappedIaRows);
+    setIaActiveIds(new Set());
     setSavedRowsMap(initialSaved);
     setIaSearchQuery('');
     setIaFilterTab('all');
@@ -262,6 +269,7 @@ export default function BatchLotManagementModal({
       })
     );
     setSavedDgRowsMap(initialSavedDg);
+    setDgActiveIds(new Set());
     setDgSearchQuery('');
     setDgFilterTab('all');
 
@@ -320,7 +328,20 @@ export default function BatchLotManagementModal({
     setHasUnsavedChanges(true);
     setSavedRowsMap((prev) => ({ ...prev, [animalId]: false }));
     setIaRows((prev) =>
-      prev.map((row) => (row.animal_id === animalId ? { ...row, ...updates } : row))
+      prev.map((row) => {
+        if (row.animal_id !== animalId) return row;
+        const nextRow = { ...row, ...updates };
+        setIaActiveIds((prevActive) => {
+          const nextActive = new Set(prevActive);
+          if (!nextRow.skipped && Boolean(nextRow.bull_id) && Boolean(nextRow.semen_batch_id)) {
+            nextActive.add(animalId);
+          } else {
+            nextActive.delete(animalId);
+          }
+          return nextActive;
+        });
+        return nextRow;
+      })
     );
   };
 
@@ -451,6 +472,7 @@ export default function BatchLotManagementModal({
 
     setHasUnsavedChanges(true);
     let countUpdated = 0;
+    const newlyMarkedIds: string[] = [];
     setIaRows((prev) =>
       prev.map((row) => {
         const isAlreadyInseminated =
@@ -459,6 +481,7 @@ export default function BatchLotManagementModal({
           return row;
         }
         countUpdated++;
+        newlyMarkedIds.push(row.animal_id);
         return {
           ...row,
           bull_id: iaDefaultBullId,
@@ -468,6 +491,13 @@ export default function BatchLotManagementModal({
         };
       })
     );
+    if (newlyMarkedIds.length > 0) {
+      setIaActiveIds((prev) => {
+        const next = new Set(prev);
+        newlyMarkedIds.forEach((id) => next.add(id));
+        return next;
+      });
+    }
     setRowSuccessMsg(
       countUpdated > 0
         ? `Touro e partida preenchidos em ${countUpdated} matriz(es) pendente(s)!`
@@ -478,6 +508,11 @@ export default function BatchLotManagementModal({
 
   // Toggle Loss of device for an animal in D9
   const handleToggleDeviceLoss = (animalId: string) => {
+    setD9ActiveIds((prev) => {
+      const next = new Set(prev);
+      next.add(animalId);
+      return next;
+    });
     setD9DeviceLossIds((prev) =>
       prev.includes(animalId) ? prev.filter((id) => id !== animalId) : [...prev, animalId]
     );
@@ -488,7 +523,20 @@ export default function BatchLotManagementModal({
     setHasUnsavedChanges(true);
     setSavedDgRowsMap((prev) => ({ ...prev, [animalId]: false }));
     setDgRows((prev) =>
-      prev.map((row) => (row.animal_id === animalId ? { ...row, ...updates } : row))
+      prev.map((row) => {
+        if (row.animal_id !== animalId) return row;
+        const nextRow = { ...row, ...updates };
+        setDgActiveIds((prevActive) => {
+          const nextActive = new Set(prevActive);
+          if (nextRow.pregnancy_status === 'prenha' || nextRow.pregnancy_status === 'vazia') {
+            nextActive.add(animalId);
+          } else {
+            nextActive.delete(animalId);
+          }
+          return nextActive;
+        });
+        return nextRow;
+      })
     );
   };
 
@@ -511,7 +559,7 @@ export default function BatchLotManagementModal({
     );
   }, [dgRows, dgFilterTab, dgSearchQuery]);
 
-  // DG Bulk Actions
+  // DG Bulk Actions (somente limpar p/ Pendente — nunca marca Prenha/Vazia em massa)
   const handleSetAllDgStatus = (status: 'prenha' | 'vazia' | 'pendente') => {
     setHasUnsavedChanges(true);
     const targetIds = new Set(filteredDgRows.map((r) => r.animal_id));
@@ -519,6 +567,17 @@ export default function BatchLotManagementModal({
     setDgRows((prev) =>
       prev.map((r) => (!hasFilter || targetIds.has(r.animal_id) ? { ...r, pregnancy_status: status } : r))
     );
+    if (status === 'pendente') {
+      setDgActiveIds((prev) => {
+        const next = new Set(prev);
+        if (!hasFilter) {
+          next.clear();
+        } else {
+          targetIds.forEach((id) => next.delete(id));
+        }
+        return next;
+      });
+    }
   };
 
   // Expected parturition preview for DG
@@ -586,9 +645,14 @@ export default function BatchLotManagementModal({
         setErrorMsg(res.error || `Erro ao salvar matriz ${row.tag_number}.`);
       } else {
         setSavedRowsMap((prev) => ({ ...prev, [animalId]: true }));
+        setIaActiveIds((prev) => {
+          const next = new Set(prev);
+          next.delete(animalId);
+          return next;
+        });
         setRowSuccessMsg(`Matriz ${row.tag_number} inseminada e salva com sucesso!`);
         setTimeout(() => setRowSuccessMsg(null), 3500);
-        onSuccess();
+        await onSuccess('IA');
       }
     } catch (err: unknown) {
       console.error('Erro ao salvar IA individual:', err);
@@ -636,10 +700,15 @@ export default function BatchLotManagementModal({
         setErrorMsg(res.error || `Erro ao salvar DG da matriz ${row.tag_number}.`);
       } else {
         setSavedDgRowsMap((prev) => ({ ...prev, [animalId]: true }));
+        setDgActiveIds((prev) => {
+          const next = new Set(prev);
+          next.delete(animalId);
+          return next;
+        });
         const statusLabel = row.pregnancy_status === 'prenha' ? 'Prenha' : 'Vazia';
         setRowSuccessMsg(`DG da matriz ${row.tag_number} (${statusLabel}) salvo com sucesso!`);
         setTimeout(() => setRowSuccessMsg(null), 3500);
-        onSuccess();
+        await onSuccess('DG');
       }
     } catch (err: unknown) {
       console.error('Erro ao salvar DG individual:', err);
@@ -663,8 +732,9 @@ export default function BatchLotManagementModal({
           return;
         }
 
-        if (d0SelectedIds.length === 0) {
-          setErrorMsg('Selecione pelo menos uma matriz para registrar o manejo D0.');
+        const d0ToSaveIds = d0SelectedIds.filter((id) => d0ActiveIds.has(id));
+        if (d0ToSaveIds.length === 0) {
+          setErrorMsg('Marque pelo menos uma nova matriz para gravar o manejo D0 nesta abertura.');
           setSubmitting(false);
           return;
         }
@@ -674,7 +744,7 @@ export default function BatchLotManagementModal({
           executionDate: d0Date,
           responsibleName: d0Responsible,
           notes: d0Notes,
-          animalIds: d0SelectedIds,
+          animalIds: d0ToSaveIds,
         });
 
         if (!res.success) {
@@ -689,20 +759,22 @@ export default function BatchLotManagementModal({
           return;
         }
 
-        if (d9SelectedIds.length === 0) {
-          setErrorMsg('Selecione pelo menos uma matriz para registrar o manejo D9.');
+        const d9ToSaveIds = d9SelectedIds.filter((id) => d9ActiveIds.has(id));
+        if (d9ToSaveIds.length === 0) {
+          setErrorMsg('Marque pelo menos uma nova matriz para gravar o manejo D9 nesta abertura.');
           setSubmitting(false);
           return;
         }
 
+        const d9ToSaveSet = new Set(d9ToSaveIds);
         const res = await executeBatchLotManagementD9({
           lotId: lot.id,
           stepCode: 'D9',
           executionDate: d9Date,
           responsibleName: d9Responsible,
           notes: d9Notes,
-          deviceLossAnimalIds: d9DeviceLossIds,
-          animalIds: d9SelectedIds,
+          deviceLossAnimalIds: d9DeviceLossIds.filter((id) => d9ToSaveSet.has(id)),
+          animalIds: d9ToSaveIds,
         });
 
         if (!res.success) {
@@ -718,7 +790,7 @@ export default function BatchLotManagementModal({
         }
 
         const validIaItems = iaRows
-          .filter((r) => !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id))
+          .filter((r) => iaActiveIds.has(r.animal_id) && !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id))
           .map((r) => ({
             animal_id: r.animal_id,
             lot_animal_id: r.lot_animal_id,
@@ -731,7 +803,7 @@ export default function BatchLotManagementModal({
           }));
 
         if (validIaItems.length === 0) {
-          setErrorMsg('Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.');
+          setErrorMsg('Selecione touro e partida de sêmen em pelo menos uma matriz nesta abertura antes de salvar a IA.');
           setSubmitting(false);
           return;
         }
@@ -760,11 +832,11 @@ export default function BatchLotManagementModal({
         }
 
         const diagnosedRows = dgRows.filter(
-          (r) => r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia'
+          (r) => dgActiveIds.has(r.animal_id) && (r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia')
         );
 
         if (diagnosedRows.length === 0) {
-          setErrorMsg('Marque "Prenha" ou "Vazia" em pelo menos uma matriz examinada antes de salvar.');
+          setErrorMsg('Marque "Prenha" ou "Vazia" em pelo menos uma matriz nesta abertura antes de salvar o DG.');
           setSubmitting(false);
           return;
         }
@@ -792,7 +864,7 @@ export default function BatchLotManagementModal({
         }
       }
 
-      await onSuccess();
+      await onSuccess(activeTab);
       onClose();
     } catch (err: unknown) {
       console.error('Batch management error:', err);
@@ -1001,8 +1073,18 @@ export default function BatchLotManagementModal({
                         const allFilteredSelected = targetIds.length > 0 && targetIds.every((id) => d0SelectedIds.includes(id));
                         if (allFilteredSelected) {
                           setD0SelectedIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+                          setD0ActiveIds((prev) => {
+                            const next = new Set(prev);
+                            targetIds.forEach((id) => next.delete(id));
+                            return next;
+                          });
                         } else {
                           setD0SelectedIds((prev) => Array.from(new Set([...prev, ...targetIds])));
+                          setD0ActiveIds((prev) => {
+                            const next = new Set(prev);
+                            targetIds.forEach((id) => next.add(id));
+                            return next;
+                          });
                         }
                       }}
                       className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 font-bold text-[11px] transition-all cursor-pointer"
@@ -1062,12 +1144,20 @@ export default function BatchLotManagementModal({
                       ) : (
                         filteredD0Animals.map((la) => {
                           const isDone = d0SelectedIds.includes(la.animal_id);
-                          const toggleAnimal = () =>
+                          const toggleAnimal = () => {
+                            const isAdding = !d0SelectedIds.includes(la.animal_id);
                             setD0SelectedIds((prev) =>
-                              prev.includes(la.animal_id)
-                                ? prev.filter((id) => id !== la.animal_id)
-                                : [...prev, la.animal_id]
+                              isAdding
+                                ? [...prev, la.animal_id]
+                                : prev.filter((id) => id !== la.animal_id)
                             );
+                            setD0ActiveIds((prev) => {
+                              const next = new Set(prev);
+                              if (isAdding) next.add(la.animal_id);
+                              else next.delete(la.animal_id);
+                              return next;
+                            });
+                          };
 
                           return (
                             <tr
@@ -1187,8 +1277,18 @@ export default function BatchLotManagementModal({
                         const allFilteredSelected = targetIds.length > 0 && targetIds.every((id) => d9SelectedIds.includes(id));
                         if (allFilteredSelected) {
                           setD9SelectedIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+                          setD9ActiveIds((prev) => {
+                            const next = new Set(prev);
+                            targetIds.forEach((id) => next.delete(id));
+                            return next;
+                          });
                         } else {
                           setD9SelectedIds((prev) => Array.from(new Set([...prev, ...targetIds])));
+                          setD9ActiveIds((prev) => {
+                            const next = new Set(prev);
+                            targetIds.forEach((id) => next.add(id));
+                            return next;
+                          });
                         }
                       }}
                       className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-bold text-[11px] transition-all cursor-pointer"
@@ -1252,12 +1352,20 @@ export default function BatchLotManagementModal({
                         filteredD9Animals.map((la) => {
                           const isDone = d9SelectedIds.includes(la.animal_id);
                           const hasLoss = d9DeviceLossIds.includes(la.animal_id);
-                          const toggleAnimal = () =>
+                          const toggleAnimal = () => {
+                            const isAdding = !d9SelectedIds.includes(la.animal_id);
                             setD9SelectedIds((prev) =>
-                              prev.includes(la.animal_id)
-                                ? prev.filter((id) => id !== la.animal_id)
-                                : [...prev, la.animal_id]
+                              isAdding
+                                ? [...prev, la.animal_id]
+                                : prev.filter((id) => id !== la.animal_id)
                             );
+                            setD9ActiveIds((prev) => {
+                              const next = new Set(prev);
+                              if (isAdding) next.add(la.animal_id);
+                              else next.delete(la.animal_id);
+                              return next;
+                            });
+                          };
 
                           return (
                             <tr
@@ -1300,6 +1408,11 @@ export default function BatchLotManagementModal({
                                     if (!d9SelectedIds.includes(la.animal_id)) {
                                       setD9SelectedIds((prev) => [...prev, la.animal_id]);
                                     }
+                                    setD9ActiveIds((prev) => {
+                                      const next = new Set(prev);
+                                      next.add(la.animal_id);
+                                      return next;
+                                    });
                                     handleToggleDeviceLoss(la.animal_id);
                                   }}
                                   className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
@@ -2230,21 +2343,21 @@ export default function BatchLotManagementModal({
           {(() => {
             const activeSelectionCount =
               activeTab === 'D0'
-                ? d0SelectedIds.length
+                ? d0SelectedIds.filter((id) => d0ActiveIds.has(id)).length
                 : activeTab === 'D9'
-                ? d9SelectedIds.length
+                ? d9SelectedIds.filter((id) => d9ActiveIds.has(id)).length
                 : activeTab === 'IA'
-                ? iaRows.filter((r) => !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id)).length
-                : dgRows.filter((r) => r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia').length;
+                ? iaRows.filter((r) => iaActiveIds.has(r.animal_id) && !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id)).length
+                : dgRows.filter((r) => dgActiveIds.has(r.animal_id) && (r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia')).length;
 
             const zeroMsg =
               activeTab === 'D0'
-                ? 'Selecione pelo menos uma matriz para registrar o manejo D0.'
+                ? 'Marque pelo menos uma nova matriz nesta abertura para registrar o manejo D0. (Registros já salvos não contam como nova seleção.)'
                 : activeTab === 'D9'
-                ? 'Selecione pelo menos uma matriz para registrar o manejo D9.'
+                ? 'Marque pelo menos uma nova matriz nesta abertura para registrar o manejo D9. (Registros já salvos não contam como nova seleção.)'
                 : activeTab === 'IA'
-                ? 'Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.'
-                : 'Marque "Prenha" ou "Vazia" em pelo menos uma matriz examinada antes de salvar o DG.';
+                ? 'Selecione touro e partida de sêmen em pelo menos uma matriz nesta abertura antes de salvar a IA.'
+                : 'Marque "Prenha" ou "Vazia" em pelo menos uma matriz nesta abertura antes de salvar o DG. (Registros já salvos não contam como nova seleção.)';
 
             return (
               <>

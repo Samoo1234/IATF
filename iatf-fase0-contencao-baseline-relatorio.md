@@ -360,4 +360,35 @@ Caso seja necessário reverter a Fase 0 **no staging**:
 
 ---
 
-*Fim da Fase 0 (com adendo, correção E2E e reteste de manejo coletivo em 23/12/2026). Nenhuma Fase 1 foi iniciada.*
+## 11. Correção Final da Fase 0 — Zero Selecionados (Somente Nova Seleção) e Toast Real da Etapa (`2026-12-23`)
+
+- **Ambientes:** somente branch `staging` + Supabase `jqdfurmccmshsilwldnh` + Preview Vercel `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`. **Produção (`skjllqqdhtbrwspwxgqe`) e `main` intocadas.**
+- **Baseline já confirmada pelo Muse no staging:** card `/lots`, agenda dez/2026–fev/2027, chips `D0/D9/IA/DG`, badge DG de `STG-001` sem reload e bloqueio de IA com zero selecionados = **`PASS`**.
+
+### 11.1 Causas Raiz e Correções Aplicadas
+
+| Defeito | Causa Raiz | Correção Aplicada |
+|---|---|---|
+| **D0/D9/DG habilitavam Salvar e disparavam toast sem nova seleção** | Na abertura de `BatchLotManagementModal.tsx`, `d0SelectedIds`, `d9SelectedIds`, `iaRows` e `dgRows` eram pré-populados com registros **já salvos no banco**. Como `activeSelectionCount` contava o total preenchido (incluindo o já gravado), o botão `"Salvar Informações do Lote"` ficava habilitado mesmo sem nenhuma nova marcação nesta abertura do modal. | Adicionados 4 sets de seleção ativa desta abertura (`d0ActiveIds`, `d9ActiveIds`, `iaActiveIds`, `dgActiveIds`), todos **resetados para `new Set()`** na abertura. Apenas IDs explicitamente marcados/alterados pelo usuário nesta sessão contam em `activeSelectionCount` e são enviados para gravação (`d0ToSaveIds`, `d9ToSaveIds`, `iaToSaveRows`, `dgToSaveRows`). Se `activeSelectionCount === 0` em `D0`, `D9`, `IA` ou `DG`, o botão fica `disabled` + aviso visível e `handleSubmit` aborta sem escrita nem `onSuccess`. |
+| **Toast em DG exibia `"Manejo coletivo (IA)"`** | Em `src/app/lots/page.tsx`, `onSuccess` usava `batchModalStep` (aba inicial ao abrir o modal) em vez da aba realmente salva (`activeTab`). | `onSuccess` em `BatchLotManagementModal.tsx` passa a receber `(savedStep?: 'D0' \| 'D9' \| 'IA' \| 'DG')`, enviado como `activeTab` em `handleSubmit`, `'IA'` em `handleSaveSingleIaRow` e `'DG'` em `handleSaveSingleDgRow`. `src/app/lots/page.tsx` usa `savedStep \|\| batchModalStep` no toast. |
+
+### 11.2 Arquivos Alterados
+- `src/components/BatchLotManagementModal.tsx`
+- `src/app/lots/page.tsx`
+- `iatf-fase0-contencao-baseline-relatorio.md`
+
+### 11.3 Snapshot do Banco Staging (`jqdfurmccmshsilwldnh`) — `STG-LOTE-TESTE` (`f647b1be-32bf-4db5-a50e-94a151aaad2f`)
+*(Nenhuma mutação feita pelo agente nesta etapa — banco preservado exatamente para reteste do Muse.)*
+- `STG-001`: `reproductive_status = 'prenha'`, `pregnancy_status = 'prenha'`, `expected_parturition_date = '2027-10-25'`, `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `ia = null`, `dg = '2027-02-05'`.
+- `STG-002`: `reproductive_status = 'em_protocolo'`, `pregnancy_status = 'pendente'`, `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `ia = null`, `dg = null`.
+- `STG-003`: `reproductive_status = 'vazia'`, `pregnancy_status = 'pendente'`, `d0/d9/ia/dg = null`.
+- `management_events`: `D0` (`concluido`, 2), `D9` (`concluido`, 2), `IA` (`pendente`, 0), `DG` (`concluido`, 1).
+
+### 11.4 Verificações e Veredito
+- `npx tsc --noEmit` + `npx eslint src/components/BatchLotManagementModal.tsx src/app/lots/page.tsx`: **`PASS`** (exit code `0`, 0 erros e 0 warnings).
+- **Pendente (`NOT EXECUTED` nesta sessão):** reteste visual final no Preview Vercel autenticado (abrir `D0`/`D9`/`IA`/`DG`, confirmar botão desabilitado com 0 novas seleções e sem toast; marcar 2 de 3 e salvar só essas; confirmar toast `"Manejo coletivo (DG)"` ao salvar DG).
+- **Veredito atualizado da Fase 0:** **`PARCIAL`** *(aguardando reteste manual do Muse/Samoel no Preview Vercel atualizado; nenhuma Fase 1 iniciada).*
+
+---
+
+*Fim da Fase 0 (atualizada em 23/12/2026). Nenhuma Fase 1 foi iniciada.*
