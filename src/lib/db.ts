@@ -8756,7 +8756,9 @@ export async function executeBatchLotManagementD0(params: {
   notes?: string | null;
   animalIds: string[];
 }): Promise<{ success: boolean; count: number; error?: string }> {
-  if (!params.animalIds.length) return { success: true, count: 0 };
+  if (!params.animalIds || !params.animalIds.length) {
+    return { success: false, count: 0, error: 'Selecione pelo menos uma matriz para registrar o D0.' };
+  }
 
   const isOffline = isSystemOffline();
   const todayIso = new Date().toISOString();
@@ -9013,6 +9015,9 @@ export async function executeBatchLotManagementD9(params: {
   const stepCode = params.stepCode || 'D9';
   const lossIds = new Set(params.deviceLossAnimalIds || []);
   const selectedIds = params.animalIds ? new Set(params.animalIds) : null;
+  if (!selectedIds || selectedIds.size === 0) {
+    return { success: false, count: 0, error: 'Selecione pelo menos uma matriz para registrar o D9.' };
+  }
   const todayIso = new Date().toISOString();
 
   if (isOffline) {
@@ -9093,6 +9098,17 @@ export async function executeBatchLotManagementD9(params: {
     ? (allLotAnimals || []).filter((la) => selectedIds.has(la.animal_id))
     : (allLotAnimals || []);
   const total = lotAnimals.length;
+  if (total === 0) {
+    return { success: false, count: 0, error: 'Nenhuma matriz selecionada encontrada neste lote.' };
+  }
+
+  // Garantir que todas as matrizes selecionadas possuam registro em animal_managements antes do update de D9
+  await ensureLotAnimalManagementsOnline(
+    supabase,
+    params.lotId,
+    lotAnimals.map((la) => la.animal_id),
+    params.executionDate
+  );
 
   // 1. Buscar todos os animal_managements do lote em uma única consulta
   const { data: lotMgmts } = await supabase
@@ -9172,7 +9188,7 @@ export async function executeBatchLotManagementD9(params: {
       updated_at: todayIso,
     })
     .eq('lot_id', params.lotId)
-    .eq('step_code', stepCode);
+    .in('step_code', stepCode === 'D8' || stepCode === 'D9' ? ['D8', 'D9'] : [stepCode]);
 
   if (evD9Err) return { success: false, count: 0, error: evD9Err.message };
 
@@ -9212,10 +9228,16 @@ export async function executeBatchLotManagementIA(params: {
 }): Promise<{ success: boolean; count: number; error?: string }> {
   const isOffline = isSystemOffline();
   const todayIso = new Date().toISOString();
-  const activeItems = params.items.filter((it) => !it.skipped);
+  const activeItems = params.items.filter(
+    (it) => !it.skipped && Boolean(it.bull_id) && Boolean(it.semen_batch_id)
+  );
 
   if (!activeItems.length) {
-    return { success: true, count: 0 };
+    return {
+      success: false,
+      count: 0,
+      error: 'Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.',
+    };
   }
 
   if (isOffline) {
@@ -9542,8 +9564,15 @@ export async function executeBatchLotManagementDG(params: {
   const isOffline = isSystemOffline();
   const todayIso = new Date().toISOString();
 
-  if (!params.items.length) {
-    return { success: true, count: 0 };
+  const validDgItems = params.items.filter(
+    (it) => it.pregnancy_status === 'prenha' || it.pregnancy_status === 'vazia'
+  );
+  if (!validDgItems.length) {
+    return {
+      success: false,
+      count: 0,
+      error: 'Informe Prenha ou Vazia em pelo menos uma matriz antes de salvar o DG.',
+    };
   }
 
   if (isOffline) {
@@ -9736,7 +9765,7 @@ export async function executeBatchLotManagementDG(params: {
     .eq('lot_id', params.lotId)
     .in('pregnancy_status', ['prenha', 'vazia']);
 
-  const dgCountToSave = Math.max(dbDgCount || 0, params.items.length);
+  const dgCountToSave = Math.max(dbDgCount || 0, validDgItems.length);
 
   await supabase
     .from('management_events')
@@ -9978,7 +10007,7 @@ export async function getLotAnimalStepChecks(
           ? Boolean(mgmt.d9_executed_at && !mgmt.d9_device_loss)
           : Boolean(localAnimal['D8'] ?? localAnimal['D9']);
 
-      // IA: verifica registro individual no banco (data de IA, touro, partida, inseminador ou status)
+      // IA: online, fonte de verdade é o banco (evita lixo em localStorage fabricar IA 3/3)
       const hasDbIa = Boolean(
         mgmt?.ia_executed_at ||
         la.bulls?.name ||
@@ -9986,10 +10015,9 @@ export async function getLotAnimalStepChecks(
         la.semen_batches?.batch_number ||
         rawLa.semen_batch_id
       );
-      const iaChecked =
-        localAnimal['IA'] !== undefined
-          ? Boolean(localAnimal['IA'] || hasDbIa)
-          : hasDbIa;
+      const iaChecked = isSystemOffline()
+        ? (localAnimal['IA'] !== undefined ? Boolean(localAnimal['IA'] || hasDbIa) : hasDbIa)
+        : hasDbIa;
 
       // DG / DG1: avaliação estritamente individual
       const hasDbDg = Boolean(

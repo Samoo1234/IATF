@@ -37,7 +37,7 @@ import {
 interface BatchLotManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => void | Promise<void>;
   lot: LotStat;
   lotAnimals: LotAnimal[];
   initialStepCode?: 'D0' | 'D7' | 'D8' | 'D9' | 'IA' | 'DG';
@@ -717,18 +717,24 @@ export default function BatchLotManagementModal({
           return;
         }
 
-        // IMPORTANTE: Só processa e altera para inseminada as matrizes que realmente tiveram touro/partida confirmados!
-        // As matrizes pendentes permanecem no lote aguardando IA no curral.
-        const items = iaRows.map((r) => ({
-          animal_id: r.animal_id,
-          lot_animal_id: r.lot_animal_id,
-          bull_id: r.bull_id || null, // NÃO força iaDefaultBullId em quem estiver em branco
-          semen_batch_id: r.semen_batch_id || null, // NÃO força iaDefaultBatchId em quem estiver em branco
-          inseminator_name: r.inseminator_name || iaInseminator || null,
-          ecc_ia: r.ecc_ia ? parseFloat(r.ecc_ia) : null,
-          skipped: r.skipped,
-          notes: r.notes?.trim() || null,
-        }));
+        const validIaItems = iaRows
+          .filter((r) => !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id))
+          .map((r) => ({
+            animal_id: r.animal_id,
+            lot_animal_id: r.lot_animal_id,
+            bull_id: r.bull_id,
+            semen_batch_id: r.semen_batch_id,
+            inseminator_name: r.inseminator_name || iaInseminator || null,
+            ecc_ia: r.ecc_ia ? parseFloat(r.ecc_ia) : null,
+            skipped: false,
+            notes: r.notes?.trim() || null,
+          }));
+
+        if (validIaItems.length === 0) {
+          setErrorMsg('Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.');
+          setSubmitting(false);
+          return;
+        }
 
         const res = await executeBatchLotManagementIA({
           lotId: lot.id,
@@ -738,7 +744,7 @@ export default function BatchLotManagementModal({
           defaultInseminatorName: iaInseminator || null,
           defaultEccIa: iaDefaultEcc ? parseFloat(iaDefaultEcc) : null,
           notes: iaNotes,
-          items,
+          items: validIaItems,
         });
 
         if (!res.success) {
@@ -786,7 +792,7 @@ export default function BatchLotManagementModal({
         }
       }
 
-      onSuccess();
+      await onSuccess();
       onClose();
     } catch (err: unknown) {
       console.error('Batch management error:', err);
@@ -1917,20 +1923,9 @@ export default function BatchLotManagementModal({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSetAllDgStatus('prenha')}
-                    className="px-2.5 py-1 text-xs font-bold bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 border border-emerald-500/30 rounded-lg transition-all cursor-pointer"
-                  >
-                    Marcar Todas Prenhas
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetAllDgStatus('vazia')}
-                    className="px-2.5 py-1 text-xs font-bold bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 rounded-lg transition-all cursor-pointer"
-                  >
-                    Marcar Todas Vazias
-                  </button>
+                  <span className="text-[11px] font-semibold text-amber-300">
+                    Selecione Prenha ou Vazia explicitamente por matriz.
+                  </span>
                   {dgStats.diagnosed > 0 && (
                     <button
                       type="button"
@@ -2231,43 +2226,72 @@ export default function BatchLotManagementModal({
             </div>
           )}
 
-          {/* Feedback de Erro */}
-          {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
+          {/* Feedback de Erro / Bloqueio de Zero Selecionados */}
+          {(() => {
+            const activeSelectionCount =
+              activeTab === 'D0'
+                ? d0SelectedIds.length
+                : activeTab === 'D9'
+                ? d9SelectedIds.length
+                : activeTab === 'IA'
+                ? iaRows.filter((r) => !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id)).length
+                : dgRows.filter((r) => r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia').length;
 
-          {/* Botões de Ação do Rodapé */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={handleSafeClose}
-              disabled={submitting}
-              className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-bold transition-all cursor-pointer"
-            >
-              Cancelar
-            </button>
+            const zeroMsg =
+              activeTab === 'D0'
+                ? 'Selecione pelo menos uma matriz para registrar o manejo D0.'
+                : activeTab === 'D9'
+                ? 'Selecione pelo menos uma matriz para registrar o manejo D9.'
+                : activeTab === 'IA'
+                ? 'Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.'
+                : 'Marque "Prenha" ou "Vazia" em pelo menos uma matriz examinada antes de salvar o DG.';
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-slate-950 text-xs font-black flex items-center gap-2 shadow-lg glow-emerald transition-all cursor-pointer disabled:opacity-50"
-            >
-              {submitting ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  Salvando Informações do Lote...
-                </>
-              ) : (
-                <>
-                  <Check className="w-4 h-4 stroke-3" />
-                  Salvar Informações do Lote
-                </>
-              )}
-            </button>
-          </div>
+            return (
+              <>
+                {errorMsg ? (
+                  <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                ) : activeSelectionCount === 0 ? (
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{zeroMsg}</span>
+                  </div>
+                ) : null}
+
+                {/* Botões de Ação do Rodapé */}
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={handleSafeClose}
+                    disabled={submitting}
+                    className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || activeSelectionCount === 0}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-slate-950 text-xs font-black flex items-center gap-2 shadow-lg glow-emerald transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {submitting ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        Salvando Informações do Lote...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-3" />
+                        Salvar Informações do Lote
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            );
+          })()}
         </form>
       </div>
     </div>

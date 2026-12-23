@@ -99,9 +99,9 @@ export default function AnimalManagementModal({
   const [eccIa, setEccIa] = useState('3.00');
   const [iaNotes, setIaNotes] = useState('');
 
-  // Step DG Form
+  // Step DG Form — nunca inicia pré-selecionado como 'prenha'
   const [dgDate, setDgDate] = useState(getTodayDateString());
-  const [pregnancyStatus, setPregnancyStatus] = useState<'prenha' | 'vazia' | 'inconclusivo'>('prenha');
+  const [pregnancyStatus, setPregnancyStatus] = useState<'prenha' | 'vazia' | 'inconclusivo' | ''>('');
   const [eccDg, setEccDg] = useState('3.00');
   const [dgNotes, setDgNotes] = useState('');
 
@@ -175,7 +175,11 @@ export default function AnimalManagementModal({
           if (targetMgmt.ecc_dg) setEccDg(targetMgmt.ecc_dg.toFixed(2));
           if (targetMgmt.pregnancy_status && ['prenha', 'vazia', 'inconclusivo'].includes(targetMgmt.pregnancy_status)) {
             setPregnancyStatus(targetMgmt.pregnancy_status as 'prenha' | 'vazia' | 'inconclusivo');
+          } else {
+            setPregnancyStatus('');
           }
+        } else {
+          setPregnancyStatus('');
         }
       } catch (err: unknown) {
         console.error('Error loading aux data:', err);
@@ -324,6 +328,11 @@ export default function AnimalManagementModal({
         onSuccess();
         onClose();
       } else if (currentMode === 'step_dg') {
+        if (!pregnancyStatus) {
+          setErrorMsg('Selecione explicitamente o resultado do DG (Prenha, Vazia ou Inconclusivo).');
+          setSubmitting(false);
+          return;
+        }
         // Diagnóstico de Gestação (DG) - Suporta tanto com protocolo prévio quanto DG direto (toque avulso)
         const res = await recordDirectDG({
           animal_id: animalId,
@@ -961,8 +970,8 @@ export default function AnimalManagementModal({
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="flex items-center gap-2 bg-linear-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold px-5 py-2 rounded-xl text-xs sm:text-sm transition-all shadow-md shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
+                disabled={submitting || (currentMode === 'step_dg' && !pregnancyStatus)}
+                className="flex items-center gap-2 bg-linear-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold px-5 py-2 rounded-xl text-xs sm:text-sm transition-all shadow-md shadow-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 {submitting ? (
                   <>

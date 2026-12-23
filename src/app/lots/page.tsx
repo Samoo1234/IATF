@@ -561,12 +561,12 @@ export default function LotsPage() {
     setEditingNotesLotId(null);
   };
 
-  const loadLots = useCallback(async () => {
+  const loadLots = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
       const [lotsData, eventsData] = await Promise.all([
-        getLots(false, activeFarmId || undefined),
-        getManagementEvents(false, activeFarmId || undefined),
+        getLots(forceRefresh, activeFarmId || undefined),
+        getManagementEvents(forceRefresh, activeFarmId || undefined),
       ]);
       setLots(lotsData);
       setManagementEvents(eventsData);
@@ -2411,6 +2411,7 @@ export default function LotsPage() {
                               {stepColumns.map((stepCode) => {
                                 const isChecked = Boolean(stepChecks[la.animal_id]?.[stepCode]);
                                 const isActiveCol = stepCode === activePhaseCode;
+                                const isDgCol = stepCode === 'DG' || stepCode === 'DG1' || stepCode === 'DG2';
 
                                 return (
                                   <td
@@ -2425,7 +2426,11 @@ export default function LotsPage() {
                                         handleToggleAnimalStepCheck(la.animal_id, stepCode, !isChecked)
                                       }
                                       title={
-                                        isChecked
+                                        isDgCol
+                                          ? isChecked
+                                            ? `Editar DG explícito (Prenha/Vazia) da matriz ${la.animals?.tag_number || ''}`
+                                            : `Abrir modal de DG para informar Prenha ou Vazia na matriz ${la.animals?.tag_number || ''}`
+                                          : isChecked
                                           ? `Matriz ${la.animals?.tag_number || ''} já concluída em ${stepCode}. Clique para desmarcar.`
                                           : `Marcar matriz ${la.animals?.tag_number || ''} como manejada em ${stepCode}`
                                       }
@@ -2440,10 +2445,10 @@ export default function LotsPage() {
                                       {isChecked ? (
                                         <>
                                           <Check className="w-3 h-3 stroke-3" />
-                                          <span>Feito</span>
+                                          <span>{isDgCol ? 'Editar DG' : 'Feito'}</span>
                                         </>
                                       ) : (
-                                        <span>Marcar</span>
+                                        <span>{isDgCol ? 'Registrar DG' : 'Marcar'}</span>
                                       )}
                                     </button>
                                   </td>
@@ -3462,7 +3467,7 @@ export default function LotsPage() {
           onClose={() => setBatchModalOpen(false)}
           onSuccess={async () => {
             showToast(`Manejo coletivo (${batchModalStep}) gravado com sucesso para o lote "${selectedLot.code}"!`);
-            await loadLots();
+            await loadLots(true);
             if (selectedLotId) {
               const updated = await getLotAnimals(selectedLotId, true);
               setLotAnimals(updated);

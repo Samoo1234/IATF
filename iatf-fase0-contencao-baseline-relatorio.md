@@ -277,4 +277,48 @@ Caso seja necessário reverter a Fase 0 **no staging**:
 
 ---
 
-*Fim da Fase 0 (com adendo 23/12/2026). Nenhuma outra fase foi iniciada.*
+## 9. Correção dos Bugs Reproduzidos no E2E da Fase 0 (`2026-12-23`)
+
+- **Ambientes:** somente branch `staging` + Supabase `jqdfurmccmshsilwldnh` + Preview Vercel `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`. **Produção (`skjllqqdhtbrwspwxgqe`) e `main` intocadas.**
+- **Descoberta importante do pré-voo:** os commits `da5b4e3` e `71946f4` ainda estavam apenas locais (2 commits à frente de `origin/staging`), portanto o Preview Vercel ainda executava o commit anterior (`2729f3f`) quando os bugs foram reproduzidos.
+
+### 9.1 Causas Raiz Encontradas e Correções Aplicadas
+
+| Bug E2E (`STG-LOTE-TESTE`) | Causas Raiz | Correções Aplicadas |
+|---|---|---|
+| **Bug 1 — DG "Marcar" em `STG-001` fabricou prenhez (`25/10/2027`, 100%) sem abrir modal** | 1. Preview rodava commit anterior a `da5b4e3`. 2. `BatchLotManagementModal.tsx` ainda expunha `"Marcar Todas Prenhas"` e `"Marcar Todas Vazias"`. 3. `AnimalManagementModal.tsx` inicializava `pregnancyStatus` como `'prenha'` por padrão. 4. `lots/page.tsx` exibia botão genérico `"Marcar"` na coluna DG. | - `BatchLotManagementModal.tsx`: removidos `"Marcar Todas Prenhas"` e `"Marcar Todas Vazias"` (mantido apenas `"Limpar p/ Pendente"`).<br>- `AnimalManagementModal.tsx`: `pregnancyStatus` inicia vazio (`''`) quando não há DG prévio e exige escolha explícita antes de salvar (botão desabilitado).<br>- `lots/page.tsx`: coluna `DG`/`DG1`/`DG2` exibe `"Registrar DG"` / `"Editar DG"` e sempre abre modal explícito `DG`.<br>- `db.ts`: `toggleLotAnimalStepCheck` segue bloqueando `DG`/`DG1`/`DG2`. |
+| **Bug 2 — Manejo Coletivo IA com 0 matrizes e 0 touros salvou sucesso e marcou `IA 3/3` (inclusive `STG-003`)** | 1. `BatchLotManagementModal.tsx` enviava todas as `iaRows` sem filtrar `bull_id && semen_batch_id` e sem validar seleção > 0. 2. `db.ts` (`executeBatchLotManagementIA`) gravava `saveLocalLotStepChecks(..., 'IA', activeItems, true)` para todas as linhas recebidas. 3. `db.ts` (`getLotAnimalStepChecks`) usava `localAnimal['IA'] \|\| hasDbIa`, permitindo que lixo em `localStorage` sobrescrevesse o banco real (`ia_executed_at = null`). 4. Botão `"Salvar Informações do Lote"` não era bloqueado com 0 selecionados. | - `BatchLotManagementModal.tsx`: envia **somente** `validIaItems` (`!skipped && bull_id && semen_batch_id`); calcula `activeSelectionCount` para `D0`, `D9`, `IA` e `DG`; exibe aviso visível e bloqueia (`disabled`) o botão `"Salvar Informações do Lote"` quando `0` selecionados; `await onSuccess()` antes de `onClose()`.<br>- `db.ts`: `executeBatchLotManagementD0`, `D9`, `IA` e `DG` rejeitam (`success: false`) com `0` itens válidos **sem** tocar banco nem `localStorage`; `executeBatchLotManagementIA` processa e salva check apenas para itens com touro+partida; `getLotAnimalStepChecks` online usa o banco real (`hasDbIa`) como fonte de verdade para `IA`. |
+| **Bug 3 — D9 em 2 matrizes só refletiu após reload** | 1. `lots/page.tsx` chamava `loadLots()` com `forceRefresh = false` e o modal fechava antes de `await onSuccess()`. 2. `executeBatchLotManagementD9` filtrava `management_events` apenas por `step_code` exato (`D9` vs `D8`) e não garantia `animal_managements` prévio via `ensureLotAnimalManagementsOnline`. | - `lots/page.tsx`: `loadLots(forceRefresh = false)` e chamada `await loadLots(true)` no `onSuccess` do modal coletivo.<br>- `BatchLotManagementModal.tsx`: `onSuccess` tipado como `() => void \| Promise<void>` com `await`.<br>- `db.ts` (`executeBatchLotManagementD9`): chama `ensureLotAnimalManagementsOnline` para as matrizes selecionadas e atualiza `management_events` com `.in('step_code', ['D8', 'D9'])` quando aplicável. |
+
+### 9.2 Arquivos Alterados
+- `src/components/BatchLotManagementModal.tsx`
+- `src/components/AnimalManagementModal.tsx`
+- `src/app/lots/page.tsx`
+- `src/lib/db.ts`
+- `iatf-fase0-contencao-baseline-relatorio.md`
+
+### 9.3 Evidências de Banco no Staging (`jqdfurmccmshsilwldnh`) — `STG-LOTE-TESTE`
+- **Estado encontrado antes do reset:**
+  - `STG-001` (`719d199e-2a88-49d9-beb0-121130c39423`, `lot_animal_id = 79d2de3b-8be2-457e-89c4-614391abe25f`): `pregnancy_status = 'prenha'`, `expected_parturition_date = '2027-10-25'`, `d0_executed_at = '2026-12-23'`, `d9_executed_at = '2026-12-23'`, `dg_executed_at = '2026-12-23'`.
+  - `STG-002`: `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `pregnancy_status = 'pendente'`.
+  - `STG-003`: `d0 = null`, `d9 = null`, `ia = null`, `dg = null`, `pregnancy_status = 'pendente'`.
+- **Teste SQL em transação com rollback em `STG-001`:**
+  - `explicit_vazia`: `prenha -> vazia`, `expected_parturition_date: '2027-10-25' -> null` — **`PASS`**
+  - `explicit_prenha`: `vazia -> prenha`, `expected_parturition_date: null -> '2027-10-25'` — **`PASS`**
+- **Reset pós-bug aplicado em `STG-001` (pronto para reteste no Preview):**
+  - `STG-001`: `reproductive_status = 'em_protocolo'`, `pregnancy_status = 'pendente'`, `expected_parturition_date = null`, `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `ia = null`, `dg = null`.
+  - `STG-002`: preservado (`d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `pendente`).
+  - `STG-003`: preservado (`d0/d9/ia/dg = null`, `pendente`).
+
+### 9.4 Verificações Estáticas
+- `npx tsc --noEmit`: **`PASS`** (exit code `0`, 0 erros).
+- `npx eslint src/components/BatchLotManagementModal.tsx src/components/AnimalManagementModal.tsx src/app/lots/page.tsx src/lib/db.ts`: **`PASS`** (exit code `0`, 0 erros e 0 warnings).
+
+### 9.5 Status de Reteste e Veredito
+- **Push para `origin/staging`:** realizado neste passo para atualizar o Preview Vercel `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app` com os commits `da5b4e3`, `71946f4` e a correção E2E.
+- **Pendente (`NOT EXECUTED` nesta sessão):** reteste interativo em navegador autenticado na Vercel pelo Samoel para confirmar visualmente os 6 cenários no Preview (cancelar DG sem alteração, DG Prenha explícito, DG Vazia explícito, 0 selecionados em D0/D9/IA/DG bloqueado sem escrita/toast, subconjunto 2 de 3 e D9 refletindo sem reload). *(Obs.: limpar `localStorage` do site no primeiro acesso ao Preview após o deploy para descartar o check antigo de `IA 3/3` gravado pelo bug anterior.)*
+- **Veredito atualizado da Fase 0:** **`PARCIAL`** *(aguardando reteste manual no Preview Vercel atualizado + reconferência do Muse antes de qualquer Fase 1).*
+
+---
+
+*Fim da Fase 0 (com adendo e correção E2E em 23/12/2026). Nenhuma Fase 1 foi iniciada.*
