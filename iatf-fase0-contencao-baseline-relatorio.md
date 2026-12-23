@@ -3,17 +3,16 @@
 - **Fase:** Fase 0 — Contenção, Baseline e Verdade Reproduzível
 - **Branch Git:** `staging`
 - **Commit inicial:** `2729f3fea2cb9623b7f17ff5a386240bd5718f24` (`2729f3f`)
-- **Commit final:** *(será preenchido no commit logo após a gravação deste arquivo; consulte `git log -1` na branch `staging`)*
+- **Commit final:** `da5b4e3c21b5666b384f6477414eedcbeb021f00` (`da5b4e3`) + adendo `021` (consulte `git log -1` na branch `staging`)
 - **Data:** `2026-12-23`
 - **Ambiente de banco usado:** Supabase staging **`jqdfurmccmshsilwldnh`** (`us-west-2`, PostgreSQL `17.12.0.012`), inicialmente **100% vazio** (`list_tables(public) = []`).
 - **Preview Vercel:** `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app` (protegido por login Vercel).
-- **Confirmação explícita sobre produção:** **PRODUÇÃO NÃO FOI TOCADA.** O servidor MCP Supabase está apontado exclusivamente para o projeto staging `jqdfurmccmshsilwldnh` (confirmado via `list_projects`). Nenhum comando de escrita, migration, leitura ativa ou promoção de deploy foi executado contra produção (`skjllqqdhtbrwspwxgqe`). **Aviso operacional:** `f:\IATF\.env.local` local ainda aponta para `skjllqqdhtbrwspwxgqe.supabase.co` e **não** foi lido nem executado nesta fase (nem `npm run dev` foi rodado).
+- **Confirmação explícita sobre produção:** **PRODUÇÃO NÃO FOI TOCADA.** O servidor MCP Supabase está apontado exclusivamente para o projeto staging `jqdfurmccmshsilwldnh` (confirmado via `list_projects`). Nenhum comando de escrita, migration, leitura ativa ou promoção de deploy foi executado contra produção (`skjllqqdhtbrwspwxgqe`). No adendo de 23/12/2026 foram utilizadas apenas as definições literais já extraídas por Samoel e coladas no prompt. **Aviso operacional:** `f:\IATF\.env.local` local ainda aponta para `skjllqqdhtbrwspwxgqe.supabase.co` e **não** foi lido nem executado nesta fase (nem `npm run dev` foi rodado).
 - **Veredito honesto:** **`PARCIAL`**
-  - *Por que não `PASS` completo?* Porque, embora todo o schema staging (`001`–`020`) tenha subido limpo, todas as contenções de código e banco tenham sido aplicadas e **18/18 testes SQL de aceitação** tenham passado no staging, **4 itens permanecem `NOT EXECUTED`** por limites do ambiente/acesso desta sessão:
-    1. Extração literal do corpo SQL das triggers/funções de produção (`trg_handle_semen_batch_usage`, `trg_calculate_expected_parturition`) e conferência literal de `\d public.input_losses` (produção não está conectada no MCP; não foi inventado corpo de trigger).
-    2. `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (sem privilégio de superuser no Supabase Cloud; apenas role `postgres` pôde ser corrigida).
-    3. Testes E2E interativos em navegador no Preview Vercel (logout com fila pendente, toque em DG, D0/D9 subconjunto e troca de login), pois o Preview exige login Vercel e `.env.local` aponta para produção.
-    4. Configuração de Auth Redirect URLs no painel Supabase staging e teste de rollback destrutivo da migration `020` (sem acesso ao painel Auth via MCP).
+  - *Por que não `PASS` completo?* Porque, embora todo o schema staging (`001`–`021`) esteja de pé e fiel à baseline de produção (incluindo `input_losses` alinhada e as 2 triggers/funções literais testadas), com **18/18 testes SQL de segurança `PASS`** e **5/5 testes SQL de triggers `PASS`**, **3 itens permanecem `NOT EXECUTED`** por limites do ambiente/acesso desta sessão:
+    1. `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (sem privilégio de superuser no Supabase Cloud; apenas role `postgres` pôde ser corrigida).
+    2. Testes E2E interativos em navegador no Preview Vercel (logout com fila pendente, toque em DG, D0/D9 subconjunto e troca de login), pois o Preview exige login Vercel e `.env.local` aponta para produção.
+    3. Configuração de Auth Redirect URLs no painel Supabase staging e teste de rollback destrutivo das migrations `020`/`021` (sem acesso ao painel Auth via MCP).
 
 ---
 
@@ -66,11 +65,11 @@ Comparação entre o staging recém-construído (`jqdfurmccmshsilwldnh`) e a ver
 
 | Objeto | Estado em Produção (Auditoria) | Estado no Staging | Destino na Fase 0 |
 |---|---|---|---|
-| `public.input_losses` | Existe sem migration criadora | Criada via `009b_create_input_losses_baseline.sql` (com RLS multi-tenant via `012`) | **Versionada baseline mínima** — **Ação humana pendente:** conferir DDL literal em produção antes de promover |
+| `public.input_losses` | 10 colunas (`id`, `organization_id`, `lot_id`, `animal_id`, `input_type`, `quantity`, `reason`, `loss_date`, `recorded_by`, `created_at`) — sem `farm_id` | Criada em `009b` (com `farm_id` extra); corrigida em `021` (`DROP COLUMN IF EXISTS farm_id`) | **Alinhada literalmente com produção** via migration `021` (sem reescrever `009b`) |
 | `public.inseminator_scores` | Não existe em produção | Não existe; zero ocorrências em `src/` | **Referência morta removida** de `002_fix_rls_dev_policies.sql` |
 | `iatf_lots.responsible_name` | Existe no live, ausente em `001` | Adicionada via `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` em `003` | **Versionada** na migration `003` |
-| `trg_handle_semen_batch_usage` e função legada | Existem em produção (baixa/devolve legado por vínculo sem provar IA nem conferir saldo/org/fazenda) | **Ausente** (sem corpo literal no Git/auditoria) | **`NOT EXECUTED` (não inventada)** — conforme Regra 2, não recriamos definição inventada; **extrair de produção** com o SQL abaixo |
-| `trg_calculate_expected_parturition` e função | Existem em produção | **Ausente** (sem corpo literal no Git/auditoria) | **`NOT EXECUTED` (não inventada)** — **extrair de produção** com o SQL abaixo |
+| `trg_handle_semen_batch_usage` e `fn_handle_semen_batch_usage` | Existem em produção (`AFTER INSERT OR DELETE OR UPDATE ON iatf_lot_animals`) | **Versionada literalmente em `021`** e aplicada em staging (`anon_exec = false`, `auth_exec = true`) | **Baseline fiel reproduzida e testada (5/5 `PASS` com `trg_calculate_expected_parturition`)** — correção de lógica fica para fase posterior |
+| `trg_calculate_expected_parturition` e `fn_calculate_expected_parturition` | Existem em produção (`BEFORE INSERT OR UPDATE OF pregnancy_status ON iatf_lot_animals`) | **Versionada literalmente em `021`** e aplicada em staging (`anon_exec = false`, `auth_exec = true`) | **Baseline fiel reproduzida e testada** |
 | `public.push_subscriptions` | `anon` com privilégios completos; policies sem checar org/membership | Revogado `anon` e `TRUNCATE/TRIGGER/REFERENCES`; policies exigem `auth.uid() = user_id AND organization_id IN (SELECT get_user_org_ids())` | **Corrigido no staging** via `020` |
 | `genetic_inventory_movements`, `genetic_inventory_balances`, `genetic_audit_logs` | Membro comum com escrita ampla | `INSERT/UPDATE/DELETE` revogados de `authenticated`; somente `SELECT` via PostgREST (audit logs restrito a `admin`/`veterinarian`); escrita só via RPC | **Corrigido no staging** via `020` |
 | `pg_default_acl` (`postgres` vs `supabase_admin`) | Defaults abertos para `anon` e `authenticated` | `postgres` corrigido (`anon` removido; `Dxt` removido de `authenticated`). `supabase_admin` **inalterado** (sem privilégio superuser) | **Parcial** — objetos criados pela role `postgres` nascem seguros; `supabase_admin` é gerenciado pela plataforma Supabase Cloud |
@@ -107,7 +106,7 @@ ORDER BY c.relname, tg.tgname;
 | **C09** | `authenticated` com `TRUNCATE`, `TRIGGER`, `REFERENCES` em 32 tabelas | **Contido no staging** | Banco (`020`): `REVOKE TRUNCATE, TRIGGER, REFERENCES` + default privileges (`postgres`) |
 | **C10** | Escrita direta de membro comum em ledger, saldo e auditoria genéticos | **Contido no staging** | Banco (`020`): `REVOKE INSERT, UPDATE, DELETE` + policies apenas `FOR SELECT` + RPCs `SECURITY DEFINER` com `has_org_role` |
 | **A06** | `push_subscriptions` sem checar org/membership ativa | **Contido no staging** | Banco (`020`): policies `TO authenticated` exigindo `auth.uid() = user_id AND organization_id IN (SELECT get_user_org_ids())` |
-| **A08** | Policies `{public}` / duplicadas e drift de migrations (`input_losses`, `inseminator_scores`, `responsible_name`) | **Parcial** | Banco (`020`) removeu todas as `{public}`/duplicadas; `002`, `003`, `004`, `005`, `009b`, `011` corrigidas. Triggers de produção aguardam extração literal |
+| **A08** | Policies `{public}` / duplicadas e drift de migrations (`input_losses`, `inseminator_scores`, `responsible_name`, triggers legadas) | **Contido no staging (baseline fiel)** | Banco (`020` removeu todas as `{public}`/duplicadas; `002`, `003`, `004`, `005`, `009b`, `011` corrigidas; **`021` alinhou `input_losses` e versionou literalmente as 2 triggers/funções de produção**) |
 | **A18** | Cache offline compartilhado entre usuários/organizações no mesmo aparelho | **Contido no código** | Cliente (`offlineDb.ts`, `AppShell.tsx`, `db.ts`): IndexedDB com nome escopado `IATF_Master_Offline_DB__<userId>__<orgId>` via `Proxy` + limpeza de `localStorage`/caches na troca de `iatf_last_user_id` |
 | **C06 (contenção)** | Logout apagando fila offline pendente em silêncio | **Contido no código** | Cliente (`Sidebar.tsx`): verifica `sync_queue` (`pending`/`processing`/`failed`) e abre modal com *Sincronizar agora e sair*, *Exportar JSON*, *Sair mantendo fila salva para este usuário*, *Cancelar* |
 | **C07 (contenção)** | Checkbox de DG fabricando prenhez em massa; salvar D0/D9 em subconjunto desmarcando matrizes fora da seleção; zero selecionados gravando sucesso | **Contido no código** | Cliente/Camada de dados (`db.ts`, `lots/page.tsx`, `BatchLotManagementModal.tsx`): `toggleLotAnimalStepCheck` bloqueia `DG`/`DG1`/`DG2`; UI redireciona para modal explícito de DG; D0/D9 exigem ≥1 matriz e não desmarcam não-selecionadas |
@@ -227,4 +226,55 @@ Caso seja necessário reverter a Fase 0 **no staging**:
 
 ---
 
-*Fim da Fase 0. Nenhuma outra fase foi iniciada.*
+## 8. Adendo da Fase 0 — Baseline Literal de Produção no Staging (`2026-12-23`)
+
+- **Escopo:** alinhar `public.input_losses` e versionar literalmente `fn_calculate_expected_parturition` + `trg_calculate_expected_parturition` e `fn_handle_semen_batch_usage` + `trg_handle_semen_batch_usage` conforme extração somente leitura de produção (`skjllqqdhtbrwspwxgqe`) colada por Samoel. **Nenhuma conexão, leitura ou escrita foi feita em produção neste adendo.**
+- **Migration nova (sem reescrever `009b` já aplicada):** `supabase/migrations/021_phase0_prod_baseline_triggers_and_input_losses.sql` — aplicada **somente** em `jqdfurmccmshsilwldnh`.
+
+### 8.1 Comparação `009b` × Produção (`public.input_losses`)
+| Coluna | `009b` (antes da `021`) | Produção real | Pós-`021` no Staging |
+|---|---|---|---|
+| `id` | `uuid NOT NULL DEFAULT gen_random_uuid()` | `uuid NOT NULL DEFAULT gen_random_uuid()` | `uuid NOT NULL DEFAULT gen_random_uuid()` |
+| `organization_id` | `uuid NOT NULL` | `uuid NOT NULL` | `uuid NOT NULL` |
+| `farm_id` | `uuid NULL` *(divergência extra)* | **não existe** | **removida** (`DROP COLUMN IF EXISTS farm_id`) |
+| `lot_id` | `uuid NULL` | `uuid NULL` | `uuid NULL` |
+| `animal_id` | `uuid NULL` | `uuid NULL` | `uuid NULL` |
+| `input_type` | `varchar(100) NOT NULL` | `varchar(100) NOT NULL` | `character varying(100) NOT NULL` |
+| `quantity` | `integer NOT NULL DEFAULT 1` | `integer NOT NULL DEFAULT 1` | `integer NOT NULL DEFAULT 1` |
+| `reason` | `text NULL` | `text NULL` | `text NULL` |
+| `recorded_by` | `varchar(255) NULL` | `varchar(255) NULL` | `character varying(255) NULL` |
+| `loss_date` | `date NOT NULL DEFAULT CURRENT_DATE` | `date NOT NULL DEFAULT CURRENT_DATE` | `date NOT NULL DEFAULT CURRENT_DATE` |
+| `created_at` | `timestamptz NOT NULL DEFAULT now()` | `timestamptz NOT NULL DEFAULT now()` | `timestamptz NOT NULL DEFAULT now()` |
+
+### 8.2 Triggers e Funções Versionadas Literalmente (`021`)
+- `public.fn_calculate_expected_parturition()` + `trg_calculate_expected_parturition` (`BEFORE INSERT OR UPDATE OF pregnancy_status ON public.iatf_lot_animals`) — `anon_exec = false`, `auth_exec = true`.
+- `public.fn_handle_semen_batch_usage()` + `trg_handle_semen_batch_usage` (`AFTER INSERT OR DELETE OR UPDATE ON public.iatf_lot_animals`) — `anon_exec = false`, `auth_exec = true`.
+- **Sem alteração de comportamento:** `fn_handle_semen_batch_usage` continua reproduzindo exatamente produção (baixa/devolve legado por vínculo) para servir de baseline de teste; correção de lógica é fase posterior.
+
+### 8.3 Bateria de Testes em Fixture no Staging (`5/5 PASS` — revertida via rollback automático ao final)
+- **Fixtures base:** `Org Staging Alpha` (`aaaaaaaa-aaaa-4aaa-8aaa-000000000001`), fazenda `...0010`, estação `...0020`, protocolo `...0030`, touro `...0040`, animal `STG-A01` (`aaaaaaaa-aaaa-4aaa-8aaa-000000000091`).
+- **Registros temporários da transação de teste:** lote `LOTE-TESTE-021` (`aaaaaaaa-aaaa-4aaa-8aaa-000000000101`, `start_date = 2026-12-09`, `ia_planned_date = 2026-12-20`), partidas `SB-FIX-01` (`aaaaaaaa-aaaa-4aaa-8aaa-000000000201`), `SB-FIX-02` (`aaaaaaaa-aaaa-4aaa-8aaa-000000000202`), vínculo `iatf_lot_animals.id = 40799452-ec38-4f94-a7d2-f34e505f0345`.
+
+| Teste | Ação | Esperado | Obtido (antes → depois) | Status |
+|---|---|---|---|---|
+| `T1_insert_link_decrements_sb1` | `INSERT` em `iatf_lot_animals` com `semen_batch_id = SB-FIX-01` (`pendente`) | `SB-FIX-01.used_quantity` `0 → 1` | `sb1_used_before = 0`, `sb1_used_after = 1` | **PASS** |
+| `T2_prenha_calc_pp_and_animal_status` | `UPDATE pregnancy_status = 'prenha'` | `expected_parturition_date = 2027-10-11` (`2026-12-20 + 295d`) e `animals.reproductive_status = 'prenha'` | `expected_parturition_date = 2027-10-11`, `animal_status: 'vazia' → 'prenha'` | **PASS** |
+| `T3_vazia_clears_pp_and_animal_status` | `UPDATE pregnancy_status = 'vazia'` | `expected_parturition_date = NULL` e `animals.reproductive_status = 'vazia'` | `expected_parturition_date = null`, `animal_status: 'prenha' → 'vazia'` | **PASS** |
+| `T4_swap_batch_returns_sb1_debits_sb2` | `UPDATE semen_batch_id` de `SB-FIX-01` para `SB-FIX-02` | `SB-FIX-01` `1 → 0`, `SB-FIX-02` `0 → 1` | `sb1: 1 → 0`, `sb2: 0 → 1` | **PASS** |
+| `T5_delete_link_returns_sb2` | `DELETE FROM iatf_lot_animals` | `SB-FIX-02` `1 → 0` | `sb2: 1 → 0` | **PASS** |
+
+### 8.4 Rollback do Adendo `021` (somente staging)
+- `DROP TRIGGER IF EXISTS trg_calculate_expected_parturition ON public.iatf_lot_animals;`
+- `DROP TRIGGER IF EXISTS trg_handle_semen_batch_usage ON public.iatf_lot_animals;`
+- `DROP FUNCTION IF EXISTS public.fn_calculate_expected_parturition();`
+- `DROP FUNCTION IF EXISTS public.fn_handle_semen_batch_usage();`
+- `ALTER TABLE public.input_losses ADD COLUMN IF NOT EXISTS farm_id UUID REFERENCES public.farms(id) ON DELETE SET NULL;` *(apenas se precisar reverter ao estado da `009b`, não recomendado pois diverge de produção).*
+
+### 8.5 Status Atualizado de `NOT EXECUTED` e Veredito
+- **Passou a executado (`PASS`):** baseline literal de `input_losses`, `trg_calculate_expected_parturition` e `trg_handle_semen_batch_usage` + 5/5 testes em fixture.
+- **Continuam `NOT EXECUTED`:** testes E2E interativos no Preview Vercel (login Vercel obrigatório; `.env.local` aponta para produção), configuração de Auth Redirect URLs no painel Supabase staging, `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (sem privilégio superuser no Supabase Cloud) e teste de rollback destrutivo das migrations `020`/`021`.
+- **Veredito final da Fase 0 + Adendo:** **`PARCIAL`** *(nenhuma Fase 1 iniciada; aguardando reconferência do Muse e validação manual no Preview por Samoel).*
+
+---
+
+*Fim da Fase 0 (com adendo 23/12/2026). Nenhuma outra fase foi iniciada.*
