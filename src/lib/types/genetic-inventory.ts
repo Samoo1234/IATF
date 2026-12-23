@@ -317,6 +317,7 @@ export interface InboundPayload {
   reason: string;
   notes?: string;
   occurredAt?: string;
+  idempotencyKey?: string;
 }
 
 export interface OutboundPayload {
@@ -333,6 +334,7 @@ export interface OutboundPayload {
   recipientName: string;
   recipientDocument?: string;
   occurredAt?: string;
+  idempotencyKey?: string;
 }
 
 export interface TransferPayload {
@@ -347,6 +349,7 @@ export interface TransferPayload {
   reason: string;
   notes?: string;
   occurredAt?: string;
+  idempotencyKey?: string;
 }
 
 export interface AdjustmentPayload {
@@ -360,4 +363,35 @@ export interface AdjustmentPayload {
   isLoss: boolean;
   reason: string;
   notes?: string;
+  idempotencyKey?: string;
+}
+
+export interface GeneticIAStockOption {
+  balance_id: string;
+  organization_id: string;
+  farm_id: string;
+  batch_id: string;
+  batch_number: string;
+  rack_code?: string | null;
+  material_id: string;
+  material_type: GeneticMaterialType;
+  sire_id?: string | null;
+  bull_name?: string | null;
+  bull_code?: string | null;
+  breed_name?: string | null;
+  sexing: SexingType;
+  package_type: PackageType;
+  cryopreservation: CryopreservationType;
+  tank_id: string;
+  tank_number: string;
+  tank_name: string;
+  canister_id: string;
+  canister_position: number;
+  canister_nickname?: string | null;
+  owner_client_id?: string | null;
+  owner_client_name?: string | null;
+  quantity_physical: number;
+  quantity_reserved: number;
+  quantity_in_transit: number;
+  quantity_free: number;
 }

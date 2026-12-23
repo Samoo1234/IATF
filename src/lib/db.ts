@@ -575,6 +575,14 @@ export interface LotAnimal {
   notes: string | null;
   bull_id?: string | null;
   semen_batch_id?: string | null;
+  genetic_material_batch_id?: string | null;
+  genetic_tank_id?: string | null;
+  genetic_canister_id?: string | null;
+  genetic_owner_client_id?: string | null;
+  ia_executed_at?: string | null;
+  ia_usage_movement_id?: string | null;
+  ia_event_id?: string | null;
+  ia_stock_status?: string | null;
   animals: {
     tag_number: string;
     reproductive_status: string;
@@ -2301,33 +2309,47 @@ export async function getSemenBatches(forceRefresh = false): Promise<SemenBatch[
   }
 
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from('semen_batches')
-    .select('*, bulls(name, code)')
-    .eq('organization_id', orgId)
-    .order('created_at', { ascending: false });
+  // Fase 2: lê projeção derivada somente leitura da fonte única (v_legacy_semen_batches_projection)
+  const [projRes, bullsRes] = await Promise.all([
+    supabase
+      .from('v_legacy_semen_batches_projection')
+      .select('id, bull_id, batch_number, supplier_central, total_quantity_physical')
+      .eq('organization_id', orgId)
+      .order('batch_number', { ascending: true }),
+    supabase
+      .from('bulls')
+      .select('id, name, code')
+      .eq('organization_id', orgId),
+  ]);
 
-  if (error) {
-    console.error('getSemenBatches error:', error);
-    try {
-      const offlineBatches = await offlineDb.semen_batches.toArray();
-      if (offlineBatches.length > 0) {
-        return offlineBatches.map((b) => ({
-          id: b.id,
-          batch_number: b.batch_number,
-          supplier_central: b.supplier_central || null,
-          initial_quantity: (b.initial_quantity as number) || 0,
-          used_quantity: (b.used_quantity as number) || 0,
-          lost_quantity: (b.lost_quantity as number) || 0,
-          bulls: (b.bulls as { name: string; code: string | null }) || null,
-        }));
-      }
-    } catch {
-      // ignore
-    }
+  if (projRes.error) {
+    console.error('getSemenBatches projection error:', projRes.error);
     return getCached<SemenBatch[]>(cacheKey) ?? [];
   }
-  const result = (data ?? []) as unknown as SemenBatch[];
+
+  const bullsMap = new Map<string, { id: string; name: string; code: string | null }>();
+  (bullsRes.data ?? []).forEach((b: { id: string; name: string; code: string | null }) => {
+    bullsMap.set(b.id, b);
+  });
+
+  const result: SemenBatch[] = (projRes.data ?? []).map(
+    (p: {
+      id: string;
+      bull_id: string | null;
+      batch_number: string;
+      supplier_central: string | null;
+      total_quantity_physical: number;
+    }) => ({
+      id: p.id,
+      bull_id: p.bull_id || undefined,
+      batch_number: p.batch_number,
+      supplier_central: p.supplier_central || null,
+      initial_quantity: Number(p.total_quantity_physical) || 0,
+      used_quantity: 0,
+      lost_quantity: 0,
+      bulls: p.bull_id ? bullsMap.get(p.bull_id) || null : null,
+    })
+  );
   setCached(cacheKey, result);
 
   if (result.length > 0) {
@@ -5765,6 +5787,7 @@ export interface Farm {
   city: string | null;
   state: string | null;
   status?: 'active' | 'frozen';
+  is_main_farm?: boolean;
   properties?: Property[];
 }
 
@@ -7508,6 +7531,12 @@ export interface AnimalManagement {
   ia_executed_at: string | null;
   bull_id: string | null;
   semen_batch_id: string | null;
+  genetic_material_batch_id?: string | null;
+  genetic_tank_id?: string | null;
+  genetic_canister_id?: string | null;
+  genetic_owner_client_id?: string | null;
+  ia_usage_movement_id?: string | null;
+  ia_event_id?: string | null;
   inseminator_name: string | null;
   ecc_ia: number | null;
   ia_notes: string | null;
@@ -7918,11 +7947,11 @@ export async function executeStepD9(
 }
 
 /**
- * Dedução integrada no módulo de Estoque Genético Criogênico (genetic_inventory_balances).
- * Localiza os lotes genéticos da organização (inclusive os centralizados na Fazenda Principal)
- * e debita o saldo via procedure fn_process_genetic_usage_iatf, gerando auditoria no livro-razão.
+ * DESATIVADO na Fase 2: proibido localizar estoque para débito por batch_number textual,
+ * fallback sem touro ou "maior saldo". Use fn_execute_lot_ia_batch / fn_execute_individual_ia
+ * com genetic_material_batch_id, tank_id, canister_id e owner_client_id explícitos.
  */
-export async function deductGeneticInventoryForSemenBatch(params: {
+export async function deductGeneticInventoryForSemenBatch(_params: {
   semenBatchId: string;
   quantity: number;
   referenceType: string;
@@ -7931,132 +7960,36 @@ export async function deductGeneticInventoryForSemenBatch(params: {
   notes?: string | null;
   preferredFarmId?: string | null;
 }): Promise<boolean> {
-  if (!params.semenBatchId || params.quantity <= 0) return false;
+  void _params;
+  console.error('deductGeneticInventoryForSemenBatch foi desativada na Fase 2: use RPC transacional com genetic_material_batch_id.');
+  return false;
+}
+
+export async function removeLotAnimalIA(
+  lotAnimalId: string,
+  reason = 'Remoção/correção de IA'
+): Promise<{ success: boolean; reversalMovementId?: string | null; error?: string }> {
   const supabase = createClient();
-  try {
-    // 1. Obter informações da partida legada
-    const { data: batch } = await supabase
-      .from('semen_batches')
-      .select('id, batch_number, bull_id, organization_id')
-      .eq('id', params.semenBatchId)
-      .maybeSingle();
-
-    if (!batch) return false;
-
-    const orgId = batch.organization_id;
-
-    // 2. Localizar os materiais genéticos vinculados ao touro
-    const { data: materials } = await supabase
-      .from('genetic_materials')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('sire_id', batch.bull_id);
-
-    const materialIds = (materials || []).map((m: { id: string }) => m.id);
-
-    // 3. Localizar o lote em genetic_material_batches por batch_number
-    let genBatchesQuery = supabase
-      .from('genetic_material_batches')
-      .select('id, farm_id')
-      .eq('organization_id', orgId)
-      .ilike('batch_number', batch.batch_number);
-
-    if (materialIds.length > 0) {
-      genBatchesQuery = genBatchesQuery.in('material_id', materialIds);
-    }
-
-    const { data: genBatchesData } = await genBatchesQuery.limit(5);
-    const genBatches: Array<{ id: string; farm_id: string }> = genBatchesData ? [...genBatchesData] : [];
-
-    if (genBatches.length === 0) {
-      // Fallback: tentar sem filtrar material_id caso cadastrado com pequena divergência
-      const { data: fallbackBatches } = await supabase
-        .from('genetic_material_batches')
-        .select('id, farm_id')
-        .eq('organization_id', orgId)
-        .ilike('batch_number', batch.batch_number)
-        .limit(5);
-
-      if (fallbackBatches && fallbackBatches.length > 0) {
-        genBatches.push(...fallbackBatches);
-      }
-    }
-
-    if (genBatches.length === 0) {
-      console.warn('Lote de sêmen não encontrado no módulo criogênico:', batch.batch_number);
-      return false;
-    }
-
-    const genBatchIds = Array.from(new Set(genBatches.map((b) => b.id)));
-
-    // 4. Buscar saldos ativos em genetic_inventory_balances
-    const { data: balances } = await supabase
-      .from('genetic_inventory_balances')
-      .select('id, farm_id, batch_id, tank_id, canister_id, owner_client_id, quantity_available')
-      .in('batch_id', genBatchIds)
-      .gt('quantity_available', 0)
-      .order('quantity_available', { ascending: false });
-
-    if (!balances || balances.length === 0) {
-      console.warn('Nenhum saldo ativo no estoque criogênico para o lote:', batch.batch_number);
-      return false;
-    }
-
-    // Se houver uma fazenda preferencial (onde o lote foi executado), prioriza os saldos dela
-    const sortedBalances = [...balances].sort((a, b) => {
-      if (params.preferredFarmId) {
-        if (a.farm_id === params.preferredFarmId && b.farm_id !== params.preferredFarmId) return -1;
-        if (b.farm_id === params.preferredFarmId && a.farm_id !== params.preferredFarmId) return 1;
-      }
-      return (b.quantity_available || 0) - (a.quantity_available || 0);
-    });
-
-    let remainingToDeduct = params.quantity;
-    for (const bal of sortedBalances) {
-      if (remainingToDeduct <= 0) break;
-      const available = bal.quantity_available || 0;
-      if (available <= 0) continue;
-
-      const qtyToDeduct = Math.min(available, remainingToDeduct);
-      const idempotencyKey = `ia_usage_${params.referenceType}_${params.referenceId}_${bal.id}`;
-
-      const { error: rpcErr } = await supabase.rpc('fn_process_genetic_usage_iatf', {
-        p_organization_id: orgId,
-        p_farm_id: bal.farm_id,
-        p_batch_id: bal.batch_id,
-        p_tank_id: bal.tank_id,
-        p_canister_id: bal.canister_id,
-        p_owner_client_id: bal.owner_client_id || null,
-        p_quantity: qtyToDeduct,
-        p_reference_type: params.referenceType,
-        p_reference_id: params.referenceId,
-        p_inseminator_name: params.inseminatorName || null,
-        p_notes: params.notes || `Baixa automática IA (${qtyToDeduct} doses)`,
-        p_created_by: params.inseminatorName || 'Sistema IATF',
-        p_idempotency_key: idempotencyKey,
-      });
-
-      if (rpcErr) {
-        console.error('fn_process_genetic_usage_iatf error:', rpcErr);
-        return false;
-      }
-
-      remainingToDeduct -= qtyToDeduct;
-    }
-
-    if (remainingToDeduct > 0) {
-      console.warn('Saldo insuficiente no estoque criogênico para deduzir quantidade total:', remainingToDeduct);
-      return false;
-    }
-
-    invalidateCache('gen_metrics');
-    invalidateCache('tanks');
-    invalidateCache('semen');
-    return true;
-  } catch (err) {
-    console.warn('Erro ao deduzir sêmen do estoque criogênico:', err);
-    return false;
+  const { data, error } = await supabase.rpc('fn_remove_lot_ia', {
+    p_lot_animal_id: lotAnimalId,
+    p_reason: reason,
+  });
+  if (error) {
+    console.error('removeLotAnimalIA error:', error);
+    return { success: false, error: error.message };
   }
+  const parsed = (data || {}) as { success?: boolean; reversal_movement_id?: string | null; error?: string };
+  if (!parsed.success) {
+    return { success: false, error: parsed.error || 'Não foi possível estornar a IA.' };
+  }
+  invalidateCache('lot_animals');
+  invalidateCache('lots');
+  invalidateCache('animal_managements');
+  invalidateCache('events');
+  invalidateCache('gen_metrics');
+  invalidateCache('tanks');
+  invalidateCache('semen');
+  return { success: true, reversalMovementId: parsed.reversal_movement_id || null };
 }
 
 export async function executeStepIA(
@@ -8066,11 +7999,18 @@ export async function executeStepIA(
     executed_at: string;
     bull_id?: string | null;
     semen_batch_id?: string | null;
+    genetic_material_batch_id?: string | null;
+    tank_id?: string | null;
+    canister_id?: string | null;
+    owner_client_id?: string | null;
+    event_id?: string | null;
+    transit_id?: string | null;
+    reservation_id?: string | null;
     inseminator_name?: string | null;
     ecc_ia?: number | null;
     notes?: string | null;
   }
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; status?: string; movement_id?: string; error?: string }> {
   const isOffline = isSystemOffline();
   if (isOffline) {
     await syncEngine.recordOfflineStepIA(managementId, {
@@ -8089,88 +8029,66 @@ export async function executeStepIA(
     return { success: true };
   }
 
+  if (!data.genetic_material_batch_id || !data.tank_id || !data.canister_id) {
+    return {
+      success: false,
+      error: 'Selecione a partida genética (botijão e caneca) da fonte única antes de registrar a IA.',
+    };
+  }
+
   const supabase = createClient();
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_execute_individual_ia', {
+    p_management_id: managementId,
+    p_animal_id: data.animal_id,
+    p_execution_date: data.executed_at,
+    p_bull_id: data.bull_id || null,
+    p_genetic_material_batch_id: data.genetic_material_batch_id,
+    p_tank_id: data.tank_id,
+    p_canister_id: data.canister_id,
+    p_owner_client_id: data.owner_client_id || null,
+    p_inseminator_name: data.inseminator_name || null,
+    p_ecc_ia: data.ecc_ia !== undefined && data.ecc_ia !== null ? Number(data.ecc_ia) : null,
+    p_notes: data.notes || null,
+    p_event_id: data.event_id || crypto.randomUUID(),
+    p_transit_id: data.transit_id || null,
+    p_reservation_id: data.reservation_id || null,
+  });
 
-  // 0. Ler partida anterior ANTES de atualizar para saber se precisa baixar estoque (RN-08)
-  const { data: existingMgmt } = await supabase
-    .from('animal_managements')
-    .select('semen_batch_id, farm_id')
-    .eq('id', managementId)
-    .maybeSingle();
-
-  // 1. Atualizar o registro do manejo individual
-  const { error: mgmtError } = await supabase
-    .from('animal_managements')
-    .update({
-      ia_executed_at: data.executed_at,
-      bull_id: data.bull_id || null,
-      semen_batch_id: data.semen_batch_id || null,
-      inseminator_name: data.inseminator_name || null,
-      ecc_ia: data.ecc_ia !== undefined && data.ecc_ia !== null ? Number(data.ecc_ia) : null,
-      ia_notes: data.notes || null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', managementId);
-
-  if (mgmtError) {
-    console.error('executeStepIA error:', mgmtError);
-    return { success: false, error: mgmtError.message };
+  if (rpcErr) {
+    console.error('executeStepIA RPC error:', rpcErr);
+    return { success: false, error: rpcErr.message };
   }
 
-  // 2. Atualizar o status da fêmea para 'inseminada'
-  const { error: animalErr } = await supabase
-    .from('animals')
-    .update({ reproductive_status: 'inseminada', updated_at: new Date().toISOString() })
-    .eq('id', data.animal_id);
+  const parsed = (rpcRes || {}) as {
+    success?: boolean;
+    status?: string;
+    movement_id?: string;
+    error?: string;
+    items?: Array<{ status?: string; reason?: string; movement_id?: string }>;
+  };
 
-  if (animalErr) {
-    console.warn('executeStepIA animals update error:', animalErr);
-  }
-
-  // 3. Dar baixa automática de 1 dose do sêmen selecionado (RN-08) se ainda não foi baixada
-  if (data.semen_batch_id) {
-    const isNewBatch = !existingMgmt?.semen_batch_id || existingMgmt.semen_batch_id !== data.semen_batch_id;
-
-    if (isNewBatch) {
-      const { data: batch } = await supabase
-        .from('semen_batches')
-        .select('id, batch_number, bull_id, used_quantity')
-        .eq('id', data.semen_batch_id)
-        .maybeSingle();
-
-      if (batch) {
-        // 3.1 Atualização legada
-        const { error: batchUpdateErr } = await supabase
-          .from('semen_batches')
-          .update({
-            used_quantity: (batch.used_quantity || 0) + 1,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', data.semen_batch_id);
-
-        if (batchUpdateErr) {
-          console.error('executeStepIA semen_batches update error:', batchUpdateErr);
-        }
-
-        // 3.2 Integração com o novo módulo de Estoque Genético Criogênico
-        await deductGeneticInventoryForSemenBatch({
-          semenBatchId: data.semen_batch_id,
-          quantity: 1,
-          referenceType: 'animal_managements',
-          referenceId: managementId,
-          preferredFarmId: existingMgmt?.farm_id || undefined,
-          inseminatorName: data.inseminator_name,
-          notes: `Baixa automática IA da matriz em animal_managements`,
-        });
-      }
-    }
+  if (!parsed.success) {
+    const firstItem = parsed.items?.[0];
+    return {
+      success: false,
+      status: firstItem?.status || parsed.status,
+      error: firstItem?.reason || parsed.error || 'Não foi possível registrar a IA.',
+    };
   }
 
   invalidateCache('animal_managements');
+  invalidateCache('lot_animals');
+  invalidateCache('lots');
   invalidateCache('animals');
+  invalidateCache('gen_metrics');
+  invalidateCache('tanks');
   invalidateCache('semen');
   invalidateCache('metrics');
-  return { success: true };
+  return {
+    success: true,
+    status: parsed.items?.[0]?.status || parsed.status,
+    movement_id: parsed.items?.[0]?.movement_id || parsed.movement_id,
+  };
 }
 
 export async function executeStepDG(
@@ -9338,23 +9256,53 @@ export async function executeBatchLotManagementIA(params: {
     lot_animal_id: string;
     bull_id?: string | null;
     semen_batch_id?: string | null;
+    genetic_material_batch_id?: string | null;
+    tank_id?: string | null;
+    canister_id?: string | null;
+    owner_client_id?: string | null;
+    event_id?: string | null;
+    transit_id?: string | null;
+    reservation_id?: string | null;
     inseminator_name?: string | null;
     ecc_ia?: number | null;
     skipped?: boolean;
     notes?: string | null;
   }[];
-}): Promise<{ success: boolean; count: number; error?: string }> {
+}): Promise<{
+  success: boolean;
+  partial?: boolean;
+  count: number;
+  consumed_count?: number;
+  idempotent_count?: number;
+  blocked_count?: number;
+  items?: Array<{
+    animal_id: string;
+    lot_animal_id?: string;
+    tag_number?: string;
+    status: string;
+    movement_id?: string;
+    reversed_movement_id?: string | null;
+    event_id?: string;
+    reason?: string;
+  }>;
+  error?: string;
+}> {
   const isOffline = isSystemOffline();
   const todayIso = new Date().toISOString();
   const activeItems = params.items.filter(
-    (it) => !it.skipped && Boolean(it.bull_id) && Boolean(it.semen_batch_id)
+    (it) =>
+      !it.skipped &&
+      Boolean(it.bull_id) &&
+      (isOffline
+        ? Boolean(it.semen_batch_id || it.genetic_material_batch_id)
+        : Boolean(it.genetic_material_batch_id && it.tank_id && it.canister_id))
   );
 
   if (!activeItems.length) {
     return {
       success: false,
       count: 0,
-      error: 'Selecione touro e partida de sêmen em pelo menos uma matriz antes de salvar a IA.',
+      error: 'Selecione touro e partida genética (botijão e caneca) em pelo menos uma matriz antes de salvar a IA.',
     };
   }
 
@@ -9468,190 +9416,64 @@ export async function executeBatchLotManagementIA(params: {
     }
   }
 
-  const orgId = await getCurrentOrgId();
-  if (!orgId) return { success: false, count: 0, error: 'Sessão inválida.' };
-
   const supabase = createClient();
-  const batchUsageCount: Record<string, number> = {};
+  const rpcItems = activeItems.map((item) => ({
+    animal_id: item.animal_id,
+    lot_animal_id: item.lot_animal_id,
+    bull_id: item.bull_id || null,
+    genetic_material_batch_id: item.genetic_material_batch_id,
+    tank_id: item.tank_id,
+    canister_id: item.canister_id,
+    owner_client_id: item.owner_client_id || null,
+    event_id: item.event_id || crypto.randomUUID(),
+    transit_id: item.transit_id || null,
+    reservation_id: item.reservation_id || null,
+    inseminator_name: item.inseminator_name || params.defaultInseminatorName || null,
+    ecc_ia: item.ecc_ia !== undefined && item.ecc_ia !== null ? Number(item.ecc_ia) : (params.defaultEccIa != null ? Number(params.defaultEccIa) : null),
+    notes: item.notes || null,
+  }));
 
-  // 0. Buscar estado atual dos animais no lote para evitar dupla baixa de sêmen
-  const lotAnimalIds = activeItems.map((it) => it.lot_animal_id).filter(Boolean);
-  const { data: currentLotAnimals } = lotAnimalIds.length > 0
-    ? await supabase
-        .from('iatf_lot_animals')
-        .select('id, semen_batch_id')
-        .in('id', lotAnimalIds)
-    : { data: [] };
-
-  const existingBatchMap = new Map<string, string | null>();
-  (currentLotAnimals || []).forEach((la: { id: string; semen_batch_id: string | null }) => {
-    existingBatchMap.set(la.id, la.semen_batch_id || null);
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_execute_lot_ia_batch', {
+    p_lot_id: params.lotId,
+    p_execution_date: params.executionDate,
+    p_default_inseminator_name: params.defaultInseminatorName || null,
+    p_notes: params.notes || null,
+    p_items: rpcItems,
   });
 
-  // Pre-fetch all animal_managements for the lot in ONE single query
-  const { data: allMgmts } = await supabase
-    .from('animal_managements')
-    .select('id, animal_id')
-    .eq('lot_id', params.lotId);
-
-  const mgmtMap = new Map<string, string>();
-  (allMgmts || []).forEach((m: { id: string; animal_id: string }) => {
-    mgmtMap.set(m.animal_id, m.id);
-  });
-
-  const inseminatedAnimalIds: string[] = [];
-  const lotAnimalsToUpdate: { id: string; payload: Record<string, unknown> }[] = [];
-  const mgmtsToUpdate: { mgmtId: string; payload: Record<string, unknown> }[] = [];
-  const newMgmtsToInsert: Record<string, unknown>[] = [];
-
-  for (const item of activeItems) {
-    const bullId = item.bull_id || null;
-    const batchId = item.semen_batch_id || null;
-    const inseminator = item.inseminator_name || params.defaultInseminatorName || null;
-    const ecc = item.ecc_ia !== undefined && item.ecc_ia !== null ? item.ecc_ia : (params.defaultEccIa || null);
-    const isInseminated = Boolean(bullId && batchId);
-
-    const prevBatchId = existingBatchMap.get(item.lot_animal_id);
-    // Só contabiliza baixa de estoque se a matriz for realmente inseminada e ainda não tinha esta mesma partida associada
-    if (isInseminated && batchId && prevBatchId !== batchId) {
-      batchUsageCount[batchId] = (batchUsageCount[batchId] || 0) + 1;
-    }
-
-    lotAnimalsToUpdate.push({
-      id: item.lot_animal_id,
-      payload: {
-        bull_id: bullId,
-        semen_batch_id: batchId,
-        inseminator_name: inseminator,
-        ecc_ia: ecc != null ? Number(ecc) : null,
-        notes: item.notes || null,
-        updated_at: todayIso,
-      },
-    });
-
-    if (isInseminated) {
-      inseminatedAnimalIds.push(item.animal_id);
-      const mgmtId = mgmtMap.get(item.animal_id);
-      if (mgmtId) {
-        mgmtsToUpdate.push({
-          mgmtId,
-          payload: {
-            ia_executed_at: params.executionDate,
-            bull_id: bullId,
-            semen_batch_id: batchId,
-            inseminator_name: inseminator,
-            ecc_ia: ecc != null ? Number(ecc) : null,
-            ia_notes: item.notes || params.notes || null,
-            updated_at: todayIso,
-          },
-        });
-      } else {
-        newMgmtsToInsert.push({
-          organization_id: orgId,
-          lot_id: params.lotId,
-          animal_id: item.animal_id,
-          ia_executed_at: params.executionDate,
-          bull_id: bullId,
-          semen_batch_id: batchId,
-          inseminator_name: inseminator,
-          ecc_ia: ecc != null ? Number(ecc) : null,
-          ia_notes: item.notes || params.notes || null,
-          status: 'em_andamento',
-          pregnancy_status: 'pendente',
-          created_at: todayIso,
-          updated_at: todayIso,
-        });
-      }
-    }
+  if (rpcErr) {
+    console.error('fn_execute_lot_ia_batch error:', rpcErr);
+    return { success: false, count: 0, error: rpcErr.message };
   }
 
-  // 1. Atualizar status dos animais inseminados em massa em 1 única chamada
-  if (inseminatedAnimalIds.length > 0) {
-    await supabase
-      .from('animals')
-      .update({
-        reproductive_status: 'inseminada',
-        updated_at: todayIso,
-      })
-      .in('id', inseminatedAnimalIds);
-  }
+  const parsed = (rpcRes || {}) as {
+    success?: boolean;
+    partial?: boolean;
+    consumed_count?: number;
+    idempotent_count?: number;
+    blocked_count?: number;
+    error?: string;
+    items?: Array<{
+      animal_id: string;
+      lot_animal_id?: string;
+      tag_number?: string;
+      status: string;
+      movement_id?: string;
+      reversed_movement_id?: string | null;
+      event_id?: string;
+      reason?: string;
+    }>;
+  };
 
-  // 2. Inserir novos animal_managements em lote em 1 única chamada
-  if (newMgmtsToInsert.length > 0) {
-    await supabase.from('animal_managements').insert(newMgmtsToInsert);
-  }
-
-  // 3. Atualizar iatf_lot_animals em lotes paralelos (chunks de 15)
-  await runInParallelChunks(lotAnimalsToUpdate, 15, async (entry) => {
-    await supabase.from('iatf_lot_animals').update(entry.payload).eq('id', entry.id);
-    try {
-      await offlineDb.lot_animals.update(entry.id, {
-        bull_id: (entry.payload.bull_id as string) || undefined,
-        semen_batch_id: (entry.payload.semen_batch_id as string) || undefined,
-        inseminator_name: (entry.payload.inseminator_name as string) || undefined,
-        ecc_ia: entry.payload.ecc_ia != null ? Number(entry.payload.ecc_ia) : undefined,
-        notes: (entry.payload.notes as string) || null,
-        updated_at: todayIso,
-      });
-    } catch {
-      // ignore
-    }
-  });
-
-  // 4. Atualizar animal_managements existentes em lotes paralelos (chunks de 15)
-  if (mgmtsToUpdate.length > 0) {
-    await runInParallelChunks(mgmtsToUpdate, 15, async (entry) => {
-      await supabase.from('animal_managements').update(entry.payload).eq('id', entry.mgmtId);
-    });
-  }
-
-  // 4. Baixa de estoque de sêmen para as partidas utilizadas
-  // A trigger de banco de dados 'trg_handle_semen_batch_usage' já atualiza 'used_quantity'
-  // na tabela 'semen_batches' automaticamente e de forma atômica sempre que 'iatf_lot_animals'
-  // é atualizado. Não fazemos o update manual de semen_batches aqui para evitar dupla contagem.
-  const { data: lotData } = await supabase
-    .from('iatf_lots')
-    .select('farm_id')
-    .eq('id', params.lotId)
-    .maybeSingle();
-
-  for (const [bId, count] of Object.entries(batchUsageCount)) {
-    // Baixa integrada no novo módulo de Estoque Genético Criogênico (Botijões e Canisters)
-    await deductGeneticInventoryForSemenBatch({
-      semenBatchId: bId,
-      quantity: count,
-      referenceType: 'iatf_lots',
-      referenceId: params.lotId,
-      inseminatorName: params.defaultInseminatorName,
-      notes: `Baixa em lote de IA (${count} doses) no lote IATF`,
-      preferredFarmId: lotData?.farm_id || null,
-    });
-  }
-
-  // 5. Concluir evento de IA em management_events
-  const { count: dbIaWorkedCount } = await supabase
-    .from('iatf_lot_animals')
-    .select('id', { count: 'exact', head: true })
-    .eq('lot_id', params.lotId)
-    .not('bull_id', 'is', null)
-    .not('semen_batch_id', 'is', null);
-
-  const iaCountToSave = dbIaWorkedCount || 0;
-
-  await supabase
-    .from('management_events')
-    .update({
-      status: iaCountToSave > 0 ? 'concluido' : 'pendente',
-      execution_date: params.executionDate,
-      animals_worked_count: iaCountToSave,
-      responsible_name: params.defaultInseminatorName || null,
-      updated_at: todayIso,
-    })
-    .eq('lot_id', params.lotId)
-    .eq('step_code', 'IA');
-
+  const resultItems = parsed.items || [];
+  const okAnimalIds = resultItems
+    .filter((it) => ['consumed', 'swapped', 'idempotent'].includes(it.status))
+    .map((it) => it.animal_id);
   const skippedItems = params.items.filter((it) => it.skipped);
-  saveLocalLotStepChecks(params.lotId, 'IA', activeItems.map((it) => it.animal_id), true);
+
+  if (okAnimalIds.length > 0) {
+    saveLocalLotStepChecks(params.lotId, 'IA', okAnimalIds, true);
+  }
   if (skippedItems.length > 0) {
     saveLocalLotStepChecks(params.lotId, 'IA', skippedItems.map((it) => it.animal_id), false);
   }
@@ -9661,9 +9483,41 @@ export async function executeBatchLotManagementIA(params: {
   invalidateCache('animal_managements');
   invalidateCache('events');
   invalidateCache('animals');
+  invalidateCache('gen_metrics');
+  invalidateCache('tanks');
   invalidateCache('semen');
   invalidateCache('metrics');
-  return { success: true, count: activeItems.length };
+
+  const consumed = parsed.consumed_count || 0;
+  const idempotent = parsed.idempotent_count || 0;
+  const blocked = parsed.blocked_count || 0;
+  const blockedReasons = resultItems
+    .filter((it) => !['consumed', 'swapped', 'idempotent'].includes(it.status))
+    .map((it) => `${it.tag_number || it.animal_id}: ${it.reason || it.status}`);
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      partial: false,
+      count: 0,
+      consumed_count: consumed,
+      idempotent_count: idempotent,
+      blocked_count: blocked,
+      items: resultItems,
+      error: blockedReasons.length > 0 ? blockedReasons.join(' | ') : (parsed.error || 'Nenhuma matriz foi inseminada.'),
+    };
+  }
+
+  return {
+    success: true,
+    partial: Boolean(parsed.partial),
+    count: consumed + idempotent,
+    consumed_count: consumed,
+    idempotent_count: idempotent,
+    blocked_count: blocked,
+    items: resultItems,
+    error: blockedReasons.length > 0 ? blockedReasons.join(' | ') : undefined,
+  };
 }
 
 export async function executeBatchLotManagementDG(params: {

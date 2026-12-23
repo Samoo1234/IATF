@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { 
   getProtocols, 
   getBulls, 
-  getSemenBatches, 
   getVeterinarians, 
   getReproductiveSeasons,
   getAnimalManagements,
@@ -15,10 +14,11 @@ import {
   recordDirectDG,
   type Protocol,
   type Bull,
-  type SemenBatch,
   type ReproductiveSeason,
   type AnimalManagement
 } from '@/lib/db';
+import { getAvailableGeneticStockForIA } from '@/lib/services/geneticInventoryService';
+import type { GeneticIAStockOption } from '@/lib/types/genetic-inventory';
 import { getTodayDateString, addDaysToDateString } from '@/lib/dateUtils';
 import { 
   X, 
@@ -69,7 +69,8 @@ export default function AnimalManagementModal({
   // Aux state
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [bulls, setBulls] = useState<Bull[]>([]);
-  const [semenBatches, setSemenBatches] = useState<SemenBatch[]>([]);
+  const [stockOptions, setStockOptions] = useState<GeneticIAStockOption[]>([]);
+  const [stockLoadError, setStockLoadError] = useState<string | null>(null);
   const [seasons, setSeasons] = useState<ReproductiveSeason[]>([]);
 
   // Start Form
@@ -94,7 +95,7 @@ export default function AnimalManagementModal({
   // Step IA Form
   const [iaDate, setIaDate] = useState(getTodayDateString());
   const [selectedBullId, setSelectedBullId] = useState('');
-  const [selectedBatchId, setSelectedBatchId] = useState('');
+  const [selectedBalanceId, setSelectedBalanceId] = useState('');
   const [inseminatorName, setInseminatorName] = useState('');
   const [eccIa, setEccIa] = useState('3.00');
   const [iaNotes, setIaNotes] = useState('');
@@ -119,11 +120,12 @@ export default function AnimalManagementModal({
     async function loadAux() {
       setLoadingAux(true);
       setErrorMsg(null);
+      setStockLoadError(null);
       try {
-        const [pList, bList, sList, vList, seasList, mgmtList] = await Promise.all([
+        const [pList, bList, stockRes, vList, seasList, mgmtList] = await Promise.all([
           getProtocols(),
           getBulls(),
-          getSemenBatches(),
+          getAvailableGeneticStockForIA(farmId, null),
           getVeterinarians(),
           getReproductiveSeasons(),
           !management && animalId ? getAnimalManagements(animalId, true) : Promise.resolve([]),
@@ -131,7 +133,12 @@ export default function AnimalManagementModal({
 
         setProtocols(pList);
         setBulls(bList);
-        setSemenBatches(sList);
+        if (stockRes.error) {
+          setStockOptions([]);
+          setStockLoadError(stockRes.error);
+        } else {
+          setStockOptions(stockRes.data || []);
+        }
         setSeasons(seasList);
 
         if (pList.length > 0) setSelectedProtocolId(pList[0].id);
@@ -169,7 +176,18 @@ export default function AnimalManagementModal({
           if (targetMgmt.ia_date) setIaDate(targetMgmt.ia_date);
           if (targetMgmt.dg_date) setDgDate(targetMgmt.dg_date);
           if (targetMgmt.bull_id) setSelectedBullId(targetMgmt.bull_id);
-          if (targetMgmt.semen_batch_id) setSelectedBatchId(targetMgmt.semen_batch_id);
+          if (targetMgmt.genetic_material_batch_id && !stockRes.error) {
+            const matchedOpt = (stockRes.data || []).find(
+              (o) =>
+                o.batch_id === targetMgmt.genetic_material_batch_id &&
+                o.tank_id === targetMgmt.genetic_tank_id &&
+                o.canister_id === targetMgmt.genetic_canister_id &&
+                (o.owner_client_id || null) === (targetMgmt.genetic_owner_client_id || null)
+            );
+            setSelectedBalanceId(matchedOpt?.balance_id || '');
+          } else {
+            setSelectedBalanceId('');
+          }
           if (targetMgmt.inseminator_name) setInseminatorName(targetMgmt.inseminator_name);
           if (targetMgmt.ecc_ia) setEccIa(targetMgmt.ecc_ia.toFixed(2));
           if (targetMgmt.ecc_dg) setEccDg(targetMgmt.ecc_dg.toFixed(2));
@@ -189,7 +207,7 @@ export default function AnimalManagementModal({
     }
 
     loadAux();
-  }, [isOpen, animalId, management, mode]);
+  }, [isOpen, animalId, farmId, management, mode]);
 
   // Recalcular datas sugeridas do cronograma quando a data D0 ou protocolo mudar
   useEffect(() => {
@@ -217,9 +235,9 @@ export default function AnimalManagementModal({
   // Effective management (either passed via prop or loaded automatically)
   const effectiveMgmt = activeMgmt || management;
 
-  // Filtered semen batches by selected bull
-  const availableBatches = semenBatches.filter(
-    (b) => !selectedBullId || (b.bulls as Record<string, unknown> | null)?.id === selectedBullId || b.id === selectedBatchId
+  // Filtered genetic stock positions by selected bull
+  const availableStockOptions = stockOptions.filter(
+    (opt) => !selectedBullId || opt.sire_id === selectedBullId || opt.balance_id === selectedBalanceId
   );
 
   // Preview expected parturition date in DG mode
@@ -309,11 +327,21 @@ export default function AnimalManagementModal({
           setSubmitting(false);
           return;
         }
+        const chosenOpt = stockOptions.find((opt) => opt.balance_id === selectedBalanceId);
+        if (!chosenOpt) {
+          setErrorMsg('Selecione uma partida genética (botijão e caneca) com saldo livre.');
+          setSubmitting(false);
+          return;
+        }
         const res = await executeStepIA(effectiveMgmt.id, {
           animal_id: animalId,
           executed_at: iaDate,
-          bull_id: selectedBullId || null,
-          semen_batch_id: selectedBatchId || null,
+          bull_id: selectedBullId || chosenOpt.sire_id || null,
+          genetic_material_batch_id: chosenOpt.batch_id,
+          tank_id: chosenOpt.tank_id,
+          canister_id: chosenOpt.canister_id,
+          owner_client_id: chosenOpt.owner_client_id || null,
+          event_id: crypto.randomUUID(),
           inseminator_name: inseminatorName,
           ecc_ia: eccIa ? parseFloat(eccIa) : null,
           notes: iaNotes,
@@ -747,6 +775,13 @@ export default function AnimalManagementModal({
                   </div>
                 </div>
 
+                {stockLoadError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{stockLoadError}</span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1">
@@ -757,9 +792,8 @@ export default function AnimalManagementModal({
                       value={selectedBullId}
                       onChange={(e) => {
                         setSelectedBullId(e.target.value);
-                        // Auto-select batch if only one
-                        const relatedBatches = semenBatches.filter((b) => (b.bulls as Record<string, unknown> | null)?.id === e.target.value);
-                        if (relatedBatches.length === 1) setSelectedBatchId(relatedBatches[0].id);
+                        const relatedOpts = stockOptions.filter((opt) => opt.sire_id === e.target.value);
+                        setSelectedBalanceId(relatedOpts.length === 1 ? relatedOpts[0].balance_id : '');
                       }}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
                     >
@@ -775,22 +809,19 @@ export default function AnimalManagementModal({
                   <div>
                     <label className="text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1">
                       <Tag className="w-3.5 h-3.5 text-emerald-400" />
-                      Partida de Sêmen (Saldo)
+                      Partida Genética (Disp. / Local / Prop.)
                     </label>
                     <select
-                      value={selectedBatchId}
-                      onChange={(e) => setSelectedBatchId(e.target.value)}
+                      value={selectedBalanceId}
+                      onChange={(e) => setSelectedBalanceId(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500 font-mono"
                     >
                       <option value="">Selecione a partida...</option>
-                      {availableBatches.map((sb) => {
-                        const stock = sb.initial_quantity - (sb.used_quantity || 0) - (sb.lost_quantity || 0);
-                        return (
-                          <option key={sb.id} value={sb.id}>
-                            Partida {sb.batch_number} ({stock} doses disp.)
-                          </option>
-                        );
-                      })}
+                      {availableStockOptions.map((opt) => (
+                        <option key={opt.balance_id} value={opt.balance_id}>
+                          Partida {opt.batch_number} • Disp: {opt.quantity_free} (Fís: {opt.quantity_physical}) • {opt.owner_client_name || 'Próprio'} • B{opt.tank_number}/C{opt.canister_position}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

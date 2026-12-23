@@ -5,14 +5,14 @@ import {
   type LotStat,
   type LotAnimal,
   type Bull,
-  type SemenBatch,
   getBulls,
-  getSemenBatches,
   executeBatchLotManagementD0,
   executeBatchLotManagementD9,
   executeBatchLotManagementIA,
   executeBatchLotManagementDG,
 } from '@/lib/db';
+import { getAvailableGeneticStockForIA } from '@/lib/services/geneticInventoryService';
+import type { GeneticIAStockOption } from '@/lib/types/genetic-inventory';
 import { getTodayDateString, addDaysToDateString } from '@/lib/dateUtils';
 import {
   Syringe,
@@ -86,10 +86,14 @@ export default function BatchLotManagementModal({
     onClose();
   };
 
-  // Aux data for IA
+  // Aux data for IA (fonte única — v_genetic_inventory_available sem cache stale)
   const [bulls, setBulls] = useState<Bull[]>([]);
-  const [semenBatches, setSemenBatches] = useState<SemenBatch[]>([]);
+  const [stockOptions, setStockOptions] = useState<GeneticIAStockOption[]>([]);
+  const [stockLoadError, setStockLoadError] = useState<string | null>(null);
   const [loadingAux, setLoadingAux] = useState(false);
+
+  const formatStockOptionLabel = (opt: GeneticIAStockOption): string =>
+    `Partida ${opt.batch_number} • Disp: ${opt.quantity_free} (Fís: ${opt.quantity_physical}) • ${opt.owner_client_name || 'Próprio'} • B${opt.tank_number}/C${opt.canister_position}`;
 
   // ----------------------------------------------------
   // D0 State
@@ -120,7 +124,7 @@ export default function BatchLotManagementModal({
   const [iaDate, setIaDate] = useState(lot.ia_planned_date || getTodayDateString());
   const [iaInseminator, setIaInseminator] = useState(lot.responsible_name || 'MV. DR. SAMOEL DUARTE');
   const [iaDefaultBullId, setIaDefaultBullId] = useState('');
-  const [iaDefaultBatchId, setIaDefaultBatchId] = useState('');
+  const [iaDefaultBalanceId, setIaDefaultBalanceId] = useState('');
   const [iaDefaultEcc, setIaDefaultEcc] = useState('3.00');
   const [iaNotes, setIaNotes] = useState('');
   const [iaSearchQuery, setIaSearchQuery] = useState('');
@@ -134,7 +138,12 @@ export default function BatchLotManagementModal({
       tag_number: string;
       category_name: string;
       bull_id: string;
-      semen_batch_id: string;
+      genetic_balance_id: string;
+      genetic_material_batch_id: string;
+      tank_id: string;
+      canister_id: string;
+      owner_client_id: string | null;
+      event_id: string;
       inseminator_name: string;
       ecc_ia: string;
       skipped: boolean;
@@ -226,7 +235,7 @@ export default function BatchLotManagementModal({
     // Initialize IA rows & identify already inseminated matrices
     const initialSaved: Record<string, boolean> = {};
     const mappedIaRows = lotAnimals.map((la) => {
-      const hasIaRecorded = Boolean(la.bull_id && la.semen_batch_id);
+      const hasIaRecorded = Boolean(la.bull_id && (la.genetic_material_batch_id || la.semen_batch_id));
       if (hasIaRecorded) {
         initialSaved[la.animal_id] = true;
       }
@@ -236,7 +245,12 @@ export default function BatchLotManagementModal({
         tag_number: la.animals?.tag_number || 'S/N',
         category_name: la.animals?.animal_categories?.name || 'Matriz',
         bull_id: la.bull_id || '',
-        semen_batch_id: la.semen_batch_id || '',
+        genetic_balance_id: '',
+        genetic_material_batch_id: la.genetic_material_batch_id || '',
+        tank_id: la.genetic_tank_id || '',
+        canister_id: la.genetic_canister_id || '',
+        owner_client_id: la.genetic_owner_client_id || null,
+        event_id: la.ia_event_id || crypto.randomUUID(),
         inseminator_name: la.inseminator_name || lot.responsible_name || '',
         ecc_ia: la.ecc_ia ? la.ecc_ia.toFixed(2) : '3.00',
         skipped: false,
@@ -273,30 +287,49 @@ export default function BatchLotManagementModal({
     setDgSearchQuery('');
     setDgFilterTab('all');
 
-    // Load Bulls & Semen Batches
+    // Load Bulls & Single-Source Genetic Stock (sem cache stale; nunca engole erro)
     async function loadAux() {
       setLoadingAux(true);
+      setStockLoadError(null);
       try {
-        const [bullsRes, batchesRes] = await Promise.all([
+        const [bullsRes, stockRes] = await Promise.all([
           getBulls(),
-          getSemenBatches(),
+          getAvailableGeneticStockForIA(lot.farm_id || null, null),
         ]);
         setBulls(bullsRes || []);
-        setSemenBatches(batchesRes || []);
+        if (stockRes.error) {
+          setStockOptions([]);
+          setStockLoadError(stockRes.error);
+        } else {
+          setStockOptions(stockRes.data || []);
+        }
 
-        // Pick first bull as default if none selected
+        // Concilia balance_id de linhas já inseminadas pela chave exata (batch, tank, canister, owner)
+        if (!stockRes.error && stockRes.data.length > 0) {
+          setIaRows((prev) =>
+            prev.map((row) => {
+              if (!row.genetic_material_batch_id || row.genetic_balance_id) return row;
+              const matched = stockRes.data.find(
+                (opt) =>
+                  opt.batch_id === row.genetic_material_batch_id &&
+                  opt.tank_id === row.tank_id &&
+                  opt.canister_id === row.canister_id &&
+                  (opt.owner_client_id || null) === (row.owner_client_id || null)
+              );
+              return matched ? { ...row, genetic_balance_id: matched.balance_id } : row;
+            })
+          );
+        }
+
         if (bullsRes && bullsRes.length > 0) {
           const firstBullId = bullsRes[0].id;
           setIaDefaultBullId(firstBullId);
-          const firstBatch = (batchesRes || []).find(
-            (b) =>
-              (b as unknown as { bull_id?: string }).bull_id === firstBullId ||
-              (b.bulls as Record<string, unknown> | null)?.id === firstBullId
-          );
-          setIaDefaultBatchId(firstBatch ? firstBatch.id : '');
+          const firstOpt = (stockRes.data || []).find((opt) => opt.sire_id === firstBullId);
+          setIaDefaultBalanceId(firstOpt ? firstOpt.balance_id : '');
         }
       } catch (err) {
         console.warn('Erro ao carregar auxiliares de IA:', err);
+        setStockLoadError(err instanceof Error ? err.message : 'Erro ao consultar saldo genético.');
       } finally {
         setLoadingAux(false);
       }
@@ -305,23 +338,19 @@ export default function BatchLotManagementModal({
     loadAux();
   }, [isOpen, lot, lotAnimals, initialStepCode]);
 
-  // Available batches for selected default bull
-  const availableDefaultBatches = useMemo(() => {
-    if (!iaDefaultBullId) return semenBatches;
-    return semenBatches.filter(
-      (b) =>
-        (b as unknown as { bull_id?: string }).bull_id === iaDefaultBullId ||
-        (b.bulls as Record<string, unknown> | null)?.id === iaDefaultBullId
-    );
-  }, [semenBatches, iaDefaultBullId]);
+  // Available genetic stock positions for selected default bull
+  const availableDefaultOptions = useMemo(() => {
+    if (!iaDefaultBullId) return stockOptions;
+    return stockOptions.filter((opt) => opt.sire_id === iaDefaultBullId);
+  }, [stockOptions, iaDefaultBullId]);
 
   useEffect(() => {
     if (!iaDefaultBullId) return;
-    if (iaDefaultBatchId && availableDefaultBatches.some((b) => b.id === iaDefaultBatchId)) {
+    if (iaDefaultBalanceId && availableDefaultOptions.some((opt) => opt.balance_id === iaDefaultBalanceId)) {
       return;
     }
-    setIaDefaultBatchId(availableDefaultBatches[0]?.id || '');
-  }, [iaDefaultBullId, availableDefaultBatches, iaDefaultBatchId]);
+    setIaDefaultBalanceId(availableDefaultOptions[0]?.balance_id || '');
+  }, [iaDefaultBullId, availableDefaultOptions, iaDefaultBalanceId]);
 
   // Atualizar linha de IA pelo ID único do animal (blindado contra filtros e buscas)
   const updateIaRow = (animalId: string, updates: Partial<(typeof iaRows)[number]>) => {
@@ -333,7 +362,8 @@ export default function BatchLotManagementModal({
         const nextRow = { ...row, ...updates };
         setIaActiveIds((prevActive) => {
           const nextActive = new Set(prevActive);
-          if (!nextRow.skipped && Boolean(nextRow.bull_id) && Boolean(nextRow.semen_batch_id)) {
+          const hasPosition = Boolean(nextRow.genetic_material_batch_id && nextRow.tank_id && nextRow.canister_id);
+          if (!nextRow.skipped && Boolean(nextRow.bull_id) && hasPosition) {
             nextActive.add(animalId);
           } else {
             nextActive.delete(animalId);
@@ -436,13 +466,13 @@ export default function BatchLotManagementModal({
         (r) =>
           !r.skipped &&
           !savedRowsMap[r.animal_id] &&
-          (!r.bull_id || !r.semen_batch_id)
+          (!r.bull_id || !r.genetic_material_batch_id)
       );
     } else if (iaFilterTab === 'inseminated') {
       rows = rows.filter(
         (r) =>
           !r.skipped &&
-          (savedRowsMap[r.animal_id] || (Boolean(r.bull_id) && Boolean(r.semen_batch_id)))
+          (savedRowsMap[r.animal_id] || (Boolean(r.bull_id) && Boolean(r.genetic_material_batch_id)))
       );
     } else if (iaFilterTab === 'skipped') {
       rows = rows.filter((r) => r.skipped);
@@ -452,21 +482,22 @@ export default function BatchLotManagementModal({
     const q = iaSearchQuery.trim().toLowerCase();
     return rows.filter((r) => {
       const bull = bulls.find((b) => b.id === r.bull_id);
-      const batch = semenBatches.find((b) => b.id === r.semen_batch_id);
+      const opt = stockOptions.find((o) => o.batch_id === r.genetic_material_batch_id);
       return (
         r.tag_number.toLowerCase().includes(q) ||
         r.category_name.toLowerCase().includes(q) ||
         (bull && bull.name.toLowerCase().includes(q)) ||
-        (batch && batch.batch_number.toLowerCase().includes(q)) ||
+        (opt && opt.batch_number.toLowerCase().includes(q)) ||
         (r.notes && r.notes.toLowerCase().includes(q))
       );
     });
-  }, [iaRows, iaFilterTab, iaSearchQuery, savedRowsMap, bulls, semenBatches]);
+  }, [iaRows, iaFilterTab, iaSearchQuery, savedRowsMap, bulls, stockOptions]);
 
-  // Aplica touro e partida padrão do cabeçalho APENAS nas matrizes que estão pendentes (não salva automaticamente)
+  // Aplica touro e posição genética padrão do cabeçalho APENAS nas matrizes que estão pendentes (não salva automaticamente)
   const handleApplyDefaultsToPendingIaRows = () => {
-    if (!iaDefaultBullId || !iaDefaultBatchId) {
-      setErrorMsg('Selecione um touro e partida padrão no cabeçalho primeiro.');
+    const defaultOpt = stockOptions.find((opt) => opt.balance_id === iaDefaultBalanceId);
+    if (!iaDefaultBullId || !defaultOpt) {
+      setErrorMsg('Selecione um touro e uma posição de estoque genético padrão no cabeçalho primeiro.');
       return;
     }
 
@@ -476,7 +507,7 @@ export default function BatchLotManagementModal({
     setIaRows((prev) =>
       prev.map((row) => {
         const isAlreadyInseminated =
-          savedRowsMap[row.animal_id] || (Boolean(row.bull_id) && Boolean(row.semen_batch_id));
+          savedRowsMap[row.animal_id] || (Boolean(row.bull_id) && Boolean(row.genetic_material_batch_id));
         if (isAlreadyInseminated || row.skipped) {
           return row;
         }
@@ -485,7 +516,12 @@ export default function BatchLotManagementModal({
         return {
           ...row,
           bull_id: iaDefaultBullId,
-          semen_batch_id: iaDefaultBatchId,
+          genetic_balance_id: defaultOpt.balance_id,
+          genetic_material_batch_id: defaultOpt.batch_id,
+          tank_id: defaultOpt.tank_id,
+          canister_id: defaultOpt.canister_id,
+          owner_client_id: defaultOpt.owner_client_id || null,
+          event_id: crypto.randomUUID(),
           inseminator_name: iaInseminator || row.inseminator_name,
           ecc_ia: iaDefaultEcc || row.ecc_ia,
         };
@@ -600,19 +636,29 @@ export default function BatchLotManagementModal({
       return;
     }
 
-    // Se o operador não escolheu touro/partida na linha, tenta utilizar o padrão do cabeçalho
+    // Se o operador não escolheu posição na linha, tenta utilizar o padrão do cabeçalho
+    const defaultOpt = stockOptions.find((opt) => opt.balance_id === iaDefaultBalanceId);
     const bullId = row.bull_id || iaDefaultBullId || null;
-    const batchId = row.semen_batch_id || iaDefaultBatchId || null;
+    const batchId = row.genetic_material_batch_id || defaultOpt?.batch_id || null;
+    const tankId = row.tank_id || defaultOpt?.tank_id || null;
+    const canisterId = row.canister_id || defaultOpt?.canister_id || null;
+    const ownerClientId = row.genetic_material_batch_id ? row.owner_client_id : (defaultOpt?.owner_client_id || null);
+    const balanceId = row.genetic_balance_id || defaultOpt?.balance_id || '';
+    const eventId = row.event_id || crypto.randomUUID();
 
-    if (!bullId || !batchId) {
-      setErrorMsg(`Selecione o touro e a partida de sêmen para a matriz ${row.tag_number} antes de salvar.`);
+    if (!bullId || !batchId || !tankId || !canisterId) {
+      setErrorMsg(`Selecione o touro e a partida genética (botijão/caneca) para a matriz ${row.tag_number} antes de salvar.`);
       return;
     }
 
-    // Atualiza imediatamente o estado da linha com o touro e partida utilizados
     updateIaRow(animalId, {
       bull_id: bullId,
-      semen_batch_id: batchId,
+      genetic_balance_id: balanceId,
+      genetic_material_batch_id: batchId,
+      tank_id: tankId,
+      canister_id: canisterId,
+      owner_client_id: ownerClientId,
+      event_id: eventId,
       inseminator_name: row.inseminator_name || iaInseminator || '',
     });
 
@@ -623,7 +669,11 @@ export default function BatchLotManagementModal({
         animal_id: row.animal_id,
         lot_animal_id: row.lot_animal_id,
         bull_id: bullId,
-        semen_batch_id: batchId,
+        genetic_material_batch_id: batchId,
+        tank_id: tankId,
+        canister_id: canisterId,
+        owner_client_id: ownerClientId,
+        event_id: eventId,
         inseminator_name: row.inseminator_name || iaInseminator || null,
         ecc_ia: row.ecc_ia ? parseFloat(row.ecc_ia) : null,
         skipped: row.skipped,
@@ -650,8 +700,15 @@ export default function BatchLotManagementModal({
           next.delete(animalId);
           return next;
         });
-        setRowSuccessMsg(`Matriz ${row.tag_number} inseminada e salva com sucesso!`);
+        setRowSuccessMsg(`Matriz ${row.tag_number} inseminada e baixada no estoque único!`);
         setTimeout(() => setRowSuccessMsg(null), 3500);
+        // Recarrega saldo real sem cache stale
+        const refreshedStock = await getAvailableGeneticStockForIA(lot.farm_id || null, null);
+        if (!refreshedStock.error) {
+          setStockOptions(refreshedStock.data);
+        } else {
+          setStockLoadError(refreshedStock.error);
+        }
         await onSuccess('IA');
       }
     } catch (err: unknown) {
@@ -790,12 +847,22 @@ export default function BatchLotManagementModal({
         }
 
         const validIaItems = iaRows
-          .filter((r) => iaActiveIds.has(r.animal_id) && !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id))
+          .filter(
+            (r) =>
+              iaActiveIds.has(r.animal_id) &&
+              !r.skipped &&
+              Boolean(r.bull_id) &&
+              Boolean(r.genetic_material_batch_id && r.tank_id && r.canister_id)
+          )
           .map((r) => ({
             animal_id: r.animal_id,
             lot_animal_id: r.lot_animal_id,
             bull_id: r.bull_id,
-            semen_batch_id: r.semen_batch_id,
+            genetic_material_batch_id: r.genetic_material_batch_id,
+            tank_id: r.tank_id,
+            canister_id: r.canister_id,
+            owner_client_id: r.owner_client_id || null,
+            event_id: r.event_id || crypto.randomUUID(),
             inseminator_name: r.inseminator_name || iaInseminator || null,
             ecc_ia: r.ecc_ia ? parseFloat(r.ecc_ia) : null,
             skipped: false,
@@ -803,7 +870,7 @@ export default function BatchLotManagementModal({
           }));
 
         if (validIaItems.length === 0) {
-          setErrorMsg('Selecione touro e partida de sêmen em pelo menos uma matriz nesta abertura antes de salvar a IA.');
+          setErrorMsg('Selecione touro e partida genética (botijão/caneca) em pelo menos uma matriz nesta abertura antes de salvar a IA.');
           setSubmitting(false);
           return;
         }
@@ -819,8 +886,25 @@ export default function BatchLotManagementModal({
           items: validIaItems,
         });
 
+        // Recarrega saldo real sem cache stale após tentativa de IA
+        const refreshedStock = await getAvailableGeneticStockForIA(lot.farm_id || null, null);
+        if (!refreshedStock.error) {
+          setStockOptions(refreshedStock.data);
+        } else {
+          setStockLoadError(refreshedStock.error);
+        }
+
         if (!res.success) {
           setErrorMsg(res.error || 'Erro ao registrar Inseminação em lote.');
+          setSubmitting(false);
+          return;
+        }
+
+        if (res.partial) {
+          setErrorMsg(
+            `IA parcial: ${res.consumed_count || 0} consumida(s), ${res.idempotent_count || 0} idempotente(s), ${res.blocked_count || 0} bloqueada(s). ${res.error || ''}`
+          );
+          await onSuccess('IA');
           setSubmitting(false);
           return;
         }
@@ -886,7 +970,7 @@ export default function BatchLotManagementModal({
         skipped++;
       } else if (
         savedRowsMap[r.animal_id] ||
-        (Boolean(r.bull_id) && Boolean(r.semen_batch_id))
+        (Boolean(r.bull_id) && Boolean(r.genetic_material_batch_id))
       ) {
         inseminated++;
       } else {
@@ -1504,13 +1588,20 @@ export default function BatchLotManagementModal({
                   <button
                     type="button"
                     onClick={handleApplyDefaultsToPendingIaRows}
-                    disabled={!iaDefaultBullId || !iaDefaultBatchId}
+                    disabled={!iaDefaultBullId || !iaDefaultBalanceId}
                     className="text-xs font-bold px-3 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-40"
-                    title="Preenche o touro e a partida padrão apenas nas matrizes pendentes (não salva automaticamente)"
+                    title="Preenche o touro e a partida genética padrão apenas nas matrizes pendentes (não salva automaticamente)"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Preencher Touro Padrão nas Pendentes
                   </button>
                 </div>
+
+                {stockLoadError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{stockLoadError}</span>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
                   <div>
@@ -1542,12 +1633,8 @@ export default function BatchLotManagementModal({
                       onChange={(e) => {
                         const newBullId = e.target.value;
                         setIaDefaultBullId(newBullId);
-                        const matchBatch = semenBatches.find(
-                          (b) =>
-                            (b.bulls as Record<string, unknown> | null)?.id === newBullId ||
-                            (b as unknown as { bull_id?: string }).bull_id === newBullId
-                        );
-                        if (matchBatch) setIaDefaultBatchId(matchBatch.id);
+                        const matchOpt = stockOptions.find((opt) => opt.sire_id === newBullId);
+                        setIaDefaultBalanceId(matchOpt ? matchOpt.balance_id : '');
                       }}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-sans"
                     >
@@ -1561,16 +1648,16 @@ export default function BatchLotManagementModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Partida de Sêmen</label>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Partida Genética / Posição</label>
                     <select
-                      value={iaDefaultBatchId}
-                      onChange={(e) => setIaDefaultBatchId(e.target.value)}
+                      value={iaDefaultBalanceId}
+                      onChange={(e) => setIaDefaultBalanceId(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
                     >
                       <option value="">Selecione a Partida...</option>
-                      {availableDefaultBatches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          Lote {b.batch_number} (Saldo: {b.initial_quantity - b.used_quantity - (b.lost_quantity || 0)})
+                      {availableDefaultOptions.map((opt) => (
+                        <option key={opt.balance_id} value={opt.balance_id}>
+                          {formatStockOptionLabel(opt)}
                         </option>
                       ))}
                     </select>
@@ -1766,15 +1853,14 @@ export default function BatchLotManagementModal({
                         filteredIaRows.map((row) => {
                           const isRowInseminated =
                             savedRowsMap[row.animal_id] ||
-                            (Boolean(row.bull_id) && Boolean(row.semen_batch_id));
+                            (Boolean(row.bull_id) && Boolean(row.genetic_material_batch_id));
 
                           const currentBullId = row.bull_id;
-                          const rowBatches = currentBullId
-                            ? semenBatches.filter(
-                                (b) =>
-                                  (b as unknown as { bull_id?: string }).bull_id === currentBullId ||
-                                  (b.bulls as Record<string, unknown> | null)?.id === currentBullId ||
-                                  b.id === row.semen_batch_id
+                          const rowOptions = currentBullId
+                            ? stockOptions.filter(
+                                (opt) =>
+                                  opt.sire_id === currentBullId ||
+                                  opt.balance_id === row.genetic_balance_id
                               )
                             : [];
 
@@ -1823,15 +1909,15 @@ export default function BatchLotManagementModal({
                                   disabled={row.skipped}
                                   onChange={(e) => {
                                     const newBullId = e.target.value;
-                                    const matchBatches = semenBatches.filter(
-                                      (b) =>
-                                        (b as unknown as { bull_id?: string }).bull_id === newBullId ||
-                                        (b.bulls as Record<string, unknown> | null)?.id === newBullId
-                                    );
-                                    const firstBatchId = matchBatches.length > 0 ? matchBatches[0].id : '';
+                                    const firstOpt = stockOptions.find((opt) => opt.sire_id === newBullId);
                                     updateIaRow(row.animal_id, {
                                       bull_id: newBullId,
-                                      semen_batch_id: firstBatchId,
+                                      genetic_balance_id: firstOpt?.balance_id || '',
+                                      genetic_material_batch_id: firstOpt?.batch_id || '',
+                                      tank_id: firstOpt?.tank_id || '',
+                                      canister_id: firstOpt?.canister_id || '',
+                                      owner_client_id: firstOpt?.owner_client_id || null,
+                                      event_id: crypto.randomUUID(),
                                     });
                                   }}
                                   className={`bg-slate-900 border rounded-lg px-2 py-1 text-xs font-medium focus:outline-none ${
@@ -1849,14 +1935,24 @@ export default function BatchLotManagementModal({
                                 </select>
                               </td>
 
-                              {/* Coluna 5: Partida de Sêmen */}
+                              {/* Coluna 5: Partida Genética (Fonte Única) */}
                               <td className="p-2.5 whitespace-nowrap">
                                 <select
-                                  value={row.semen_batch_id}
+                                  value={row.genetic_balance_id}
                                   disabled={row.skipped || !row.bull_id}
-                                  onChange={(e) => updateIaRow(row.animal_id, { semen_batch_id: e.target.value })}
+                                  onChange={(e) => {
+                                    const picked = stockOptions.find((opt) => opt.balance_id === e.target.value);
+                                    updateIaRow(row.animal_id, {
+                                      genetic_balance_id: picked?.balance_id || '',
+                                      genetic_material_batch_id: picked?.batch_id || '',
+                                      tank_id: picked?.tank_id || '',
+                                      canister_id: picked?.canister_id || '',
+                                      owner_client_id: picked?.owner_client_id || null,
+                                      event_id: crypto.randomUUID(),
+                                    });
+                                  }}
                                   className={`bg-slate-900 border rounded-lg px-2 py-1 text-xs font-mono focus:outline-none ${
-                                    row.semen_batch_id
+                                    row.genetic_balance_id
                                       ? 'border-emerald-500/50 text-emerald-300 font-bold'
                                       : 'border-slate-700 text-slate-500'
                                   }`}
@@ -1864,13 +1960,13 @@ export default function BatchLotManagementModal({
                                   <option value="">
                                     {!row.bull_id
                                       ? '-- Escolha o Touro --'
-                                      : rowBatches.length === 0
-                                      ? 'Sem estoque'
+                                      : rowOptions.length === 0
+                                      ? 'Sem saldo livre'
                                       : '-- Selecionar Partida --'}
                                   </option>
-                                  {rowBatches.map((b) => (
-                                    <option key={b.id} value={b.id}>
-                                      {b.batch_number} (Saldo: {b.initial_quantity - b.used_quantity - (b.lost_quantity || 0)})
+                                  {rowOptions.map((opt) => (
+                                    <option key={opt.balance_id} value={opt.balance_id}>
+                                      {formatStockOptionLabel(opt)}
                                     </option>
                                   ))}
                                 </select>
@@ -2347,7 +2443,7 @@ export default function BatchLotManagementModal({
                 : activeTab === 'D9'
                 ? d9SelectedIds.filter((id) => d9ActiveIds.has(id)).length
                 : activeTab === 'IA'
-                ? iaRows.filter((r) => iaActiveIds.has(r.animal_id) && !r.skipped && Boolean(r.bull_id) && Boolean(r.semen_batch_id)).length
+                ? iaRows.filter((r) => iaActiveIds.has(r.animal_id) && !r.skipped && Boolean(r.bull_id) && Boolean(r.genetic_material_batch_id && r.tank_id && r.canister_id)).length
                 : dgRows.filter((r) => dgActiveIds.has(r.animal_id) && (r.pregnancy_status === 'prenha' || r.pregnancy_status === 'vazia')).length;
 
             const zeroMsg =

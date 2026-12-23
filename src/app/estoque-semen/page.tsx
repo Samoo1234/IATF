@@ -69,8 +69,8 @@ type ModuleTab =
 export default function EstoqueSemenPage() {
   const { farms, activeFarm, activeFarmId, setActiveFarmId } = useActiveFarm();
 
-  // Identificar fazenda principal de sêmen (ex: 'Fazenda Principal Mastercriareproducao')
-  const mainFarm = farms.find((f) => f.name.toLowerCase().includes('principal')) || null;
+  // Identificar fazenda principal exclusivamente pela flag is_main_farm (nunca por nome)
+  const mainFarm = farms.find((f) => Boolean(f.is_main_farm)) || null;
   const isMainFarm = !mainFarm || activeFarmId === mainFarm.id;
 
   // Seletor de Modo Sêmen / Embriões com cancelamento de requisições obsoletas

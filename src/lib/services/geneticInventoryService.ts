@@ -12,6 +12,7 @@ import type {
   GeneticCenter,
   InventoryDashboardMetrics,
   AnimalGeneticPosition,
+  GeneticIAStockOption,
   InboundPayload,
   OutboundPayload,
   TransferPayload,
@@ -264,23 +265,13 @@ async function validateMainFarmSemenLock(
   farmId: string
 ): Promise<{ allowed: boolean; mainFarmName?: string; error?: string }> {
   try {
-    let { data: mainFarm, error: mainErr } = await supabase
+    const { data: mainFarm, error: mainErr } = await supabase
       .from('farms')
       .select('id, name')
       .eq('organization_id', orgId)
       .eq('is_main_farm', true)
       .limit(1)
       .maybeSingle();
-
-    if (mainErr) {
-      ({ data: mainFarm, error: mainErr } = await supabase
-        .from('farms')
-        .select('id, name')
-        .eq('organization_id', orgId)
-        .ilike('name', '%principal%')
-        .limit(1)
-        .maybeSingle());
-    }
 
     if (mainErr) {
       return {
@@ -293,7 +284,7 @@ async function validateMainFarmSemenLock(
       return {
         allowed: false,
         mainFarmName: mainFarm.name,
-        error: `Trava de Segurança: Lançamentos de estoque genético (sêmen/embriões) são permitidos exclusivamente na ${mainFarm.name}. Alterne para a fazenda principal para prosseguir.`
+        error: `Trava de Segurança: Lançamentos de estoque genético (sêmen/embriões) são permitidos exclusivamente na fazenda principal (${mainFarm.name}). Alterne para a fazenda principal para prosseguir.`,
       };
     }
   } catch (err) {
@@ -681,87 +672,49 @@ export async function processInbound(
 
   let targetBatchId = payload.batchId;
 
-  // Se for cadastro simultâneo de novo material + lote
+  // Se for cadastro/entrada por atributos, reutiliza ou cria atomicamente sem fragmentar identidade
   if (payload.isNewMaterial) {
     if (!payload.batchNumber) {
       return { success: false, error: 'Número da partida/lote é obrigatório para novo material.' };
     }
 
-    let resolvedBreedId = payload.breedId || null;
-    if (!resolvedBreedId && payload.sireId) {
-      const { data: bData } = await supabase
-        .from('bulls')
-        .select('breed_id')
-        .eq('id', payload.sireId)
-        .maybeSingle();
-      if (bData?.breed_id) resolvedBreedId = bData.breed_id;
-    } else if (!resolvedBreedId && payload.donorId) {
-      const { data: aData } = await supabase
-        .from('animals')
-        .select('breed_id')
-        .eq('id', payload.donorId)
-        .maybeSingle();
-      if (aData?.breed_id) resolvedBreedId = aData.breed_id;
+    const { data: identityRes, error: identityErr } = await supabase.rpc('fn_find_or_create_genetic_batch', {
+      p_organization_id: orgId,
+      p_farm_id: farmId,
+      p_material_type: payload.materialType,
+      p_batch_number: payload.batchNumber.trim(),
+      p_sire_id: payload.sireId || null,
+      p_donor_id: payload.donorId || null,
+      p_donor_name: payload.donorName || null,
+      p_donor_rgd: payload.donorRgd || null,
+      p_breed_id: payload.breedId || null,
+      p_sexing: payload.sexing || 'convencional',
+      p_package_type: payload.packageType || 'palheta_025',
+      p_cryopreservation: payload.cryopreservation || 'nao_aplicavel',
+      p_center_id: payload.centerId || null,
+      p_rack_code: payload.rackCode || null,
+      p_cost_per_unit: payload.costPerUnit || 0,
+      p_supplier_name: payload.supplierName || null,
+      p_manufactured_at: payload.manufacturedAt || null,
+      p_expires_at: payload.expiresAt || null,
+      p_material_code: payload.materialCode || null,
+      p_description: payload.description || null,
+    });
+
+    if (identityErr || !identityRes?.batch_id) {
+      console.error('fn_find_or_create_genetic_batch error:', identityErr);
+      return { success: false, error: identityErr?.message || 'Erro ao localizar ou criar partida genética.' };
     }
 
-    // 1. Inserir material
-    const { data: newMat, error: matErr } = await supabase
-      .from('genetic_materials')
-      .insert({
-        organization_id: orgId,
-        farm_id: farmId,
-        type: payload.materialType,
-        sire_id: payload.sireId || null,
-        donor_id: payload.donorId || null,
-        donor_name: payload.donorName || null,
-        donor_rgd: payload.donorRgd || null,
-        breed_id: resolvedBreedId,
-        sexing: payload.sexing,
-        package_type: payload.packageType,
-        cryopreservation: payload.cryopreservation,
-        material_code: payload.materialCode || null,
-        description: payload.description || null,
-      })
-      .select('id')
-      .single();
-
-    if (matErr || !newMat) {
-      console.error('Error creating material in inbound:', matErr);
-      return { success: false, error: matErr?.message || 'Erro ao criar material genético.' };
-    }
-
-    // 2. Inserir lote
-    const { data: newBatch, error: batchErr } = await supabase
-      .from('genetic_material_batches')
-      .insert({
-        organization_id: orgId,
-        farm_id: farmId,
-        material_id: newMat.id,
-        center_id: payload.centerId || null,
-        batch_number: payload.batchNumber.trim(),
-        rack_code: payload.rackCode || null,
-        cost_per_unit: payload.costPerUnit || 0,
-        supplier_name: payload.supplierName || null,
-        manufactured_at: payload.manufacturedAt || null,
-        expires_at: payload.expiresAt || null,
-      })
-      .select('id')
-      .single();
-
-    if (batchErr || !newBatch) {
-      await supabase.from('genetic_materials').delete().eq('id', newMat.id);
-      console.error('Error creating batch in inbound:', batchErr);
-      return { success: false, error: batchErr?.message || 'Erro ao criar lote.' };
-    }
-
-    targetBatchId = newBatch.id;
+    targetBatchId = identityRes.batch_id as string;
   }
 
   if (!targetBatchId) {
     return { success: false, error: 'Lote de material genético inválido.' };
   }
 
-  // 3. Chamar função transacional no banco
+  // 3. Chamar função transacional no banco com idempotency_key (fonte única: não espelha em semen_batches)
+  const idempotencyKey = payload.idempotencyKey || crypto.randomUUID();
   const { data: movementId, error: rpcErr } = await supabase.rpc('fn_process_genetic_inbound', {
     p_organization_id: orgId,
     p_farm_id: farmId,
@@ -775,27 +728,12 @@ export async function processInbound(
     p_notes: payload.notes || null,
     p_created_by: operatorName,
     p_occurred_at: payload.occurredAt || new Date().toISOString(),
+    p_idempotency_key: idempotencyKey,
   });
 
   if (rpcErr) {
     console.error('processInbound rpc error:', rpcErr);
     return { success: false, error: rpcErr.message };
-  }
-
-  // 4. Sincronizar com semen_batches para retrocompatibilidade
-  if (payload.sireId && payload.materialType === 'SEMEN') {
-    const { error: legacyErr } = await supabase.from('semen_batches').insert({
-      organization_id: orgId,
-      bull_id: payload.sireId,
-      batch_number: payload.batchNumber,
-      supplier_central: payload.supplierName || undefined,
-      initial_quantity: payload.quantity,
-      used_quantity: 0,
-      lost_quantity: 0,
-    });
-    if (legacyErr) {
-      console.warn('Erro ao espelhar entrada em semen_batches:', legacyErr.message);
-    }
   }
 
   invalidateCache();
@@ -835,6 +773,7 @@ export async function processOutbound(
     p_recipient_document: payload.recipientDocument || null,
     p_created_by: operatorName,
     p_occurred_at: payload.occurredAt || new Date().toISOString(),
+    p_idempotency_key: payload.idempotencyKey || crypto.randomUUID(),
   });
 
   if (error) {
@@ -881,6 +820,7 @@ export async function processTransfer(
     p_notes: payload.notes || null,
     p_created_by: operatorName,
     p_occurred_at: payload.occurredAt || new Date().toISOString(),
+    p_idempotency_key: payload.idempotencyKey || crypto.randomUUID(),
   });
 
   if (error) {
@@ -922,6 +862,7 @@ export async function processAdjustment(
     p_reason: payload.reason,
     p_notes: payload.notes || null,
     p_created_by: operatorName,
+    p_idempotency_key: payload.idempotencyKey || crypto.randomUUID(),
   });
 
   if (error) {
@@ -937,7 +878,8 @@ export async function processReversal(
   farmId: string,
   movementId: string,
   reason: string,
-  operatorName = 'Operador'
+  operatorName = 'Operador',
+  idempotencyKey?: string
 ): Promise<{ success: boolean; reversalId?: string; error?: string }> {
   const orgId = await getCurrentOrgId();
   if (!orgId || !farmId) return { success: false, error: 'Fazenda não identificada.' };
@@ -949,6 +891,7 @@ export async function processReversal(
     p_movement_id: movementId,
     p_reason: reason,
     p_created_by: operatorName,
+    p_idempotency_key: idempotencyKey || crypto.randomUUID(),
   });
 
   if (error) {
@@ -958,6 +901,158 @@ export async function processReversal(
 
   invalidateCache();
   return { success: true, reversalId };
+}
+
+/**
+ * Consulta sem cache stale da fonte única (v_genetic_inventory_available) para o seletor de IA.
+ * Nunca engole erro: devolve { data: [], error: mensagem } explicitamente para a UI.
+ */
+export async function getAvailableGeneticStockForIA(
+  farmId?: string | null,
+  bullId?: string | null
+): Promise<{ data: GeneticIAStockOption[]; error: string | null }> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) {
+    return { data: [], error: 'Organização não identificada para consultar saldo de sêmen.' };
+  }
+
+  const supabase = createClient();
+  let mainFarmId: string | null = null;
+  const { data: resolvedMain, error: mainErr } = await supabase
+    .from('farms')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('is_main_farm', true)
+    .limit(1)
+    .maybeSingle();
+
+  if (mainErr) {
+    console.error('getAvailableGeneticStockForIA main farm lookup error:', mainErr);
+    return { data: [], error: `Erro ao identificar fazenda principal: ${mainErr.message}` };
+  }
+  mainFarmId = resolvedMain?.id || null;
+
+  let query = supabase
+    .from('v_genetic_inventory_available')
+    .select('*')
+    .eq('organization_id', orgId)
+    .eq('material_type', 'SEMEN')
+    .gt('quantity_free', 0)
+    .order('batch_number', { ascending: true });
+
+  const allowedFarms = Array.from(new Set([farmId, mainFarmId].filter(Boolean) as string[]));
+  if (allowedFarms.length > 0) {
+    query = query.in('farm_id', allowedFarms);
+  }
+  if (bullId) {
+    query = query.eq('sire_id', bullId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    console.error('getAvailableGeneticStockForIA error:', error);
+    return { data: [], error: `Erro ao carregar estoque genético disponível: ${error.message}` };
+  }
+
+  return { data: (data || []) as unknown as GeneticIAStockOption[], error: null };
+}
+
+export async function reserveGeneticDoses(params: {
+  farmId: string;
+  lotId?: string | null;
+  batchId: string;
+  tankId: string;
+  canisterId: string;
+  ownerClientId?: string | null;
+  quantity: number;
+  expiresAt?: string | null;
+  reason?: string;
+  idempotencyKey?: string;
+}): Promise<{ success: boolean; reservationId?: string; error?: string }> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) return { success: false, error: 'Organização não identificada.' };
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_reserve_genetic_doses', {
+    p_organization_id: orgId,
+    p_farm_id: params.farmId,
+    p_lot_id: params.lotId || null,
+    p_batch_id: params.batchId,
+    p_tank_id: params.tankId,
+    p_canister_id: params.canisterId,
+    p_owner_client_id: params.ownerClientId || null,
+    p_quantity: params.quantity,
+    p_expires_at: params.expiresAt || undefined,
+    p_reason: params.reason || 'Reserva para lote IATF',
+    p_idempotency_key: params.idempotencyKey || crypto.randomUUID(),
+  });
+  if (error) return { success: false, error: error.message };
+  invalidateCache();
+  return { success: true, reservationId: data?.reservation_id };
+}
+
+export async function releaseGeneticReservation(
+  reservationId: string,
+  reason = 'Liberação de reserva'
+): Promise<{ success: boolean; released?: number; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_release_genetic_reservation', {
+    p_reservation_id: reservationId,
+    p_reason: reason,
+  });
+  if (error) return { success: false, error: error.message };
+  invalidateCache();
+  return { success: true, released: data?.released ?? 0 };
+}
+
+export async function dispatchGeneticToField(params: {
+  farmId: string;
+  lotId?: string | null;
+  batchId: string;
+  tankId: string;
+  canisterId: string;
+  ownerClientId?: string | null;
+  quantity: number;
+  recipientName?: string | null;
+  reason?: string;
+  idempotencyKey?: string;
+}): Promise<{ success: boolean; transitId?: string; error?: string }> {
+  const orgId = await getCurrentOrgId();
+  if (!orgId) return { success: false, error: 'Organização não identificada.' };
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_dispatch_genetic_to_field', {
+    p_organization_id: orgId,
+    p_farm_id: params.farmId,
+    p_lot_id: params.lotId || null,
+    p_batch_id: params.batchId,
+    p_tank_id: params.tankId,
+    p_canister_id: params.canisterId,
+    p_owner_client_id: params.ownerClientId || null,
+    p_quantity: params.quantity,
+    p_recipient_name: params.recipientName || null,
+    p_reason: params.reason || 'Retirada para campo (em trânsito)',
+    p_idempotency_key: params.idempotencyKey || crypto.randomUUID(),
+  });
+  if (error) return { success: false, error: error.message };
+  invalidateCache();
+  return { success: true, transitId: data?.transit_id };
+}
+
+export async function returnGeneticFromField(
+  transitId: string,
+  quantityReturn: number,
+  reason = 'Devolução de doses não usadas em campo',
+  idempotencyKey?: string
+): Promise<{ success: boolean; returned?: number; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('fn_return_genetic_from_field', {
+    p_transit_id: transitId,
+    p_quantity_return: quantityReturn,
+    p_reason: reason,
+    p_idempotency_key: idempotencyKey || crypto.randomUUID(),
+  });
+  if (error) return { success: false, error: error.message };
+  invalidateCache();
+  return { success: true, returned: data?.returned ?? 0 };
 }
 
 // ============================================================
