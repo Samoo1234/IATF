@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import ExcelJS from 'exceljs';
 import {
   Upload,
@@ -83,8 +83,18 @@ async function computeFileHash(buffer: ArrayBuffer): Promise<string> {
 }
 
 export default function ImportPage() {
-  const { activeFarmId, activeFarm } = useActiveFarm();
+  const { farms, activeFarmId, activeFarm, setActiveFarmId, loading: farmLoading } = useActiveFarm();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resolvedFarm =
+    activeFarm || farms.find((f) => f.id === activeFarmId) || (farms.length > 0 ? farms[0] : null);
+  const resolvedFarmId = activeFarmId || resolvedFarm?.id || null;
+
+  useEffect(() => {
+    if (!farmLoading && !activeFarmId && resolvedFarm) {
+      setActiveFarmId(resolvedFarm.id);
+    }
+  }, [farmLoading, activeFarmId, resolvedFarm, setActiveFarmId]);
 
   const [mode, setMode] = useState<ImportMode>('animals');
   const [atomicMode, setAtomicMode] = useState(true);
@@ -100,7 +110,7 @@ export default function ImportPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<BatchImportResult | null>(null);
 
-  const isFarmFrozen = activeFarm?.status === 'frozen';
+  const isFarmFrozen = resolvedFarm?.status === 'frozen';
 
   const parseAnimalWorksheet = (worksheet: ExcelJS.Worksheet): { rows: ParsedAnimalRow[]; unsupported: string[] } => {
     if (worksheet.rowCount > LIMITS.maxRows + 20) {
@@ -342,8 +352,8 @@ export default function ImportPage() {
   };
 
   const handleImport = async () => {
-    if (!activeFarmId) {
-      setErrorMsg('Selecione uma fazenda ativa antes de importar.');
+    if (!resolvedFarmId) {
+      setErrorMsg('Nenhuma fazenda ativa disponível. Selecione uma fazenda no cabeçalho antes de importar.');
       return;
     }
     if (isFarmFrozen) {
@@ -356,11 +366,11 @@ export default function ImportPage() {
     setImportResult(null);
 
     try {
-      const importKey = `${mode}:${activeFarmId}:${fileHash}`;
+      const importKey = `${mode}:${resolvedFarmId}:${fileHash}`;
       const result =
         mode === 'animals'
           ? await importAnimalsBatch({
-              farmId: activeFarmId,
+              farmId: resolvedFarmId,
               importKey,
               atomic: atomicMode,
               rows: animalRows.map((r) => ({
@@ -373,7 +383,7 @@ export default function ImportPage() {
               })),
             })
           : await importSemenBatch({
-              farmId: activeFarmId,
+              farmId: resolvedFarmId,
               importKey,
               atomic: atomicMode,
               rows: semenRows.map((r) => ({
@@ -427,8 +437,14 @@ export default function ImportPage() {
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Validação no servidor (org, fazenda, papel e atomicidade) para{' '}
-            <strong className="text-slate-200">{activeFarm?.name || 'nenhuma fazenda selecionada'}</strong>.
-            Limites: 5 MB • 20 abas • 2.000 linhas • 50 colunas • 500 chars/célula.
+            <strong className="text-slate-200">
+              {farmLoading
+                ? 'Carregando fazenda ativa...'
+                : resolvedFarm
+                ? resolvedFarm.name
+                : 'nenhuma fazenda cadastrada/selecionada — selecione uma fazenda no cabeçalho'}
+            </strong>
+            . Limites: 5 MB • 20 abas • 2.000 linhas • 50 colunas • 500 chars/célula.
           </p>
         </div>
         {fileName && (
@@ -555,7 +571,7 @@ export default function ImportPage() {
               </h3>
               <button
                 onClick={handleImport}
-                disabled={isImporting || totalRows === 0 || isFarmFrozen || !activeFarmId}
+                disabled={isImporting || totalRows === 0 || isFarmFrozen || !resolvedFarmId}
                 className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-2 cursor-pointer"
               >
                 {isImporting ? (

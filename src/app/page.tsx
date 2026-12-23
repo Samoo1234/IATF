@@ -3,9 +3,11 @@
 import { useEffect, useState, useMemo } from 'react';
 import {
   getOrgMetrics,
+  getReproductiveMetrics,
   getLots,
   getSemenBatches,
   type OrgMetrics,
+  type ReproductiveMetricsReport,
   type LotStat,
   type SemenBatch,
 } from '@/lib/db';
@@ -37,6 +39,8 @@ export default function DashboardPage() {
   const { activeSeason } = useActiveSeason();
   const [viewScope, setViewScope] = useState<'farm' | 'consolidated'>('farm');
   const [metrics, setMetrics] = useState<OrgMetrics | null>(null);
+  const [reproMetrics, setReproMetrics] = useState<ReproductiveMetricsReport | null>(null);
+  const [reproMetricsError, setReproMetricsError] = useState<string | null>(null);
   const [lots, setLots] = useState<LotStat[]>([]);
   const [semenBatches, setSemenBatches] = useState<SemenBatch[]>([]);
   const [farmBalances, setFarmBalances] = useState<Record<string, number>>({});
@@ -65,6 +69,25 @@ export default function DashboardPage() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    async function loadScopedMetrics() {
+      const targetFarmId = viewScope === 'farm' ? (activeFarmId || undefined) : undefined;
+      const targetSeasonId = activeSeason?.id || undefined;
+      const res = await getReproductiveMetrics({
+        farmId: targetFarmId,
+        seasonId: targetSeasonId,
+      });
+      if (!mounted) return;
+      setReproMetrics(res.data);
+      setReproMetricsError(res.error);
+    }
+    void loadScopedMetrics();
+    return () => {
+      mounted = false;
+    };
+  }, [viewScope, activeFarmId, activeSeason?.id]);
 
   const handleSelectFarm = (farmId: string) => {
     setActiveFarmId(farmId);
@@ -95,7 +118,6 @@ export default function DashboardPage() {
 
       const totalLots = farmLotsList.length;
       const totalParticipations = farmLotsList.reduce((acc, l) => acc + (l.worked_qty || 0), 0);
-      const totalUnique = farmLotsList.reduce((acc, l) => acc + (l.unique_animals_qty ?? l.worked_qty ?? 0), 0);
       const totalInseminated = farmLotsList.reduce((acc, l) => acc + (l.inseminated_qty || 0), 0);
       const totalDiagnosed = farmLotsList.reduce(
         (acc, l) => acc + (l.diagnosed_qty ?? (l.pregnancies + l.empty_count)),
@@ -117,7 +139,6 @@ export default function DashboardPage() {
         farm,
         totalLots,
         totalWorked: totalParticipations,
-        totalUnique,
         totalInseminated,
         totalDiagnosed,
         totalPregnancies,
@@ -165,48 +186,65 @@ export default function DashboardPage() {
     );
   }
 
-  // Active farm stats if filtered
+  // Fonte única compartilhada: fn_get_reproductive_metrics (idêntica à tela de relatórios)
   const activeFarmStat = farmStats.find((fs) => fs.farm.id === activeFarmId);
   const isFarmView = viewScope === 'farm' && activeFarmStat;
 
-  const totalPregnancies = isFarmView
-    ? activeFarmStat.totalPregnancies
-    : (activeSeason?.id
-        ? seasonLots.reduce((acc, l) => acc + (l.pregnancies || 0), 0)
-        : (metrics?.total_pregnancies ?? 0));
+  const totalPregnancies = reproMetrics
+    ? reproMetrics.summary.pregnant_qty
+    : (isFarmView
+        ? activeFarmStat.totalPregnancies
+        : (activeSeason?.id
+            ? seasonLots.reduce((acc, l) => acc + (l.pregnancies || 0), 0)
+            : (metrics?.total_pregnancies ?? 0)));
 
-  const totalDiagnoses = isFarmView
-    ? activeFarmStat.totalDiagnosed
-    : (activeSeason?.id
-        ? seasonLots.reduce((acc, l) => acc + (l.diagnosed_qty ?? (l.pregnancies + l.empty_count)), 0)
-        : (metrics?.total_diagnoses ?? 0));
+  const totalDiagnoses = reproMetrics
+    ? reproMetrics.summary.diagnosed_qty
+    : (isFarmView
+        ? activeFarmStat.totalDiagnosed
+        : (activeSeason?.id
+            ? seasonLots.reduce((acc, l) => acc + (l.diagnosed_qty ?? (l.pregnancies + l.empty_count)), 0)
+            : (metrics?.total_diagnoses ?? 0)));
 
-  const totalParticipations = isFarmView
-    ? activeFarmStat.totalWorked
-    : (activeSeason?.id
-        ? seasonLots.reduce((acc, l) => acc + (l.worked_qty || 0), 0)
-        : (metrics?.total_participations ?? metrics?.total_animals ?? 0));
+  const totalParticipations = reproMetrics
+    ? reproMetrics.summary.lot_participations
+    : (isFarmView
+        ? activeFarmStat.totalWorked
+        : (activeSeason?.id
+            ? seasonLots.reduce((acc, l) => acc + (l.worked_qty || 0), 0)
+            : (metrics?.total_participations ?? metrics?.total_animals ?? 0)));
 
-  const totalUniqueAnimals = isFarmView
-    ? activeFarmStat.totalUnique
-    : (metrics?.total_animals ?? totalParticipations);
+  const totalUniqueAnimals = reproMetrics
+    ? reproMetrics.summary.unique_animals
+    : (metrics?.total_animals ?? 0);
 
-  const activeLotsCount = displayedLots.length;
-  const totalInseminations = isFarmView
-    ? activeFarmStat.totalInseminated
-    : (activeSeason?.id
-        ? seasonLots.reduce((acc, l) => acc + (l.inseminated_qty || 0), 0)
-        : (metrics?.total_inseminations ?? 0));
+  const activeLotsCount = reproMetrics ? reproMetrics.by_lot.length : displayedLots.length;
 
-  const totalPendingDg = isFarmView
-    ? activeFarmStat.totalPendingDg
-    : displayedLots.reduce((acc, l) => acc + (l.pending_dg || 0), 0);
+  const totalInseminations = reproMetrics
+    ? reproMetrics.summary.inseminated_qty
+    : (isFarmView
+        ? activeFarmStat.totalInseminated
+        : (activeSeason?.id
+            ? seasonLots.reduce((acc, l) => acc + (l.inseminated_qty || 0), 0)
+            : (metrics?.total_inseminations ?? 0)));
 
-  const deviceLosses = isFarmView
-    ? activeFarmStat.totalP4Losses
-    : (activeSeason?.id
-        ? seasonLots.reduce((acc, l) => acc + (l.p4_losses_qty || 0), 0)
-        : (metrics?.total_device_losses ?? 0));
+  const totalPendingDg = reproMetrics
+    ? reproMetrics.summary.pending_dg
+    : (isFarmView
+        ? activeFarmStat.totalPendingDg
+        : displayedLots.reduce((acc, l) => acc + (l.pending_dg || 0), 0));
+
+  const deviceLosses = reproMetrics
+    ? reproMetrics.summary.p4_losses_qty
+    : (isFarmView
+        ? activeFarmStat.totalP4Losses
+        : (activeSeason?.id
+            ? seasonLots.reduce((acc, l) => acc + (l.p4_losses_qty || 0), 0)
+            : (metrics?.total_device_losses ?? 0)));
+
+  const effectiveUnassignedSeasonLots = reproMetrics
+    ? reproMetrics.scope.unassigned_season_lots_count
+    : unassignedSeasonLotsCount;
 
   const overallRateLabel = formatPregnancyRate(totalPregnancies, totalDiagnoses);
 
@@ -278,6 +316,14 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Erro visível da fonte única de métricas */}
+      {reproMetricsError && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Erro ao consultar métricas reprodutivas do servidor (fn_get_reproductive_metrics): {reproMetricsError}</span>
+        </div>
+      )}
+
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Taxa de Prenhez */}
@@ -318,12 +364,12 @@ export default function DashboardPage() {
           </div>
           <div className="mt-3">
             <div className="text-3xl font-extrabold text-white tracking-tight">
-              {totalUniqueAnimals}
+              {reproMetrics || metrics ? totalUniqueAnimals : '—'}
             </div>
             <p className="text-xs text-slate-400 mt-1">
               <strong className="text-slate-200">{totalParticipations}</strong> participações em{' '}
               <strong className="text-slate-200">{activeLotsCount}</strong> lotes
-              {unassignedSeasonLotsCount > 0 ? ` • ${unassignedSeasonLotsCount} lote(s) sem estação fora do recorte` : ''}
+              {effectiveUnassignedSeasonLots > 0 ? ` • ${effectiveUnassignedSeasonLots} lote(s) sem estação fora do recorte` : ''}
             </p>
           </div>
         </div>

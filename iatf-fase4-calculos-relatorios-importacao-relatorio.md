@@ -106,4 +106,34 @@ Executada em transação com **rollback automático** (`RAISE EXCEPTION 'PHASE4_
 
 ---
 
+## 7. Correção Curta — Matrizes Únicas no Dashboard e Fazenda Ativa em `/import` (`2026-12-23`)
+
+### Evidência da reconferência do Muse no Preview staging
+- **PASS:** dashboard taxa `"50,0% (1/2)"`, lotes `"— (0/0)"` sem zero fabricado, relatórios por touro/inseminador/ECC/P4 batendo, importação atômica com limites, estoque próprio `10` × custódia `0`.
+- **FAIL:** dashboard exibia `"MATRIZES ÚNICAS 4"` e `"PARTICIPAÇÕES 4"`, divergindo da verdade do staging (**3 matrizes únicas**: `STG-001/002/003`, **4 participações**) e da tela de relatórios (`"3 matrizes únicas • 4 participações"`). Ressalva menor: `/import` avisava `"nenhuma fazenda selecionada"` enquanto o cabeçalho exibia `"Fazenda Principal Teste1"`.
+
+### Causa raiz
+1. **`src/app/page.tsx`:** `totalUnique` era calculado somando `l.unique_animals_qty` lote a lote (`3 + 1 = 4` porque `STG-002` participa de `STG-LOTE-TESTE` e `F1-RECHECK`), em vez de ler `COUNT(DISTINCT animal_id)` da fonte única compartilhada `fn_get_reproductive_metrics`.
+2. **`src/app/import/page.tsx`:** exibia imediatamente `'nenhuma fazenda selecionada'` sem aguardar `loading` do `FarmContext` nem resolver fallback para `farms[0]` / sincronizar `setActiveFarmId`.
+
+### Arquivos alterados
+- `src/app/page.tsx`: passa a consumir diretamente `getReproductiveMetrics({ farmId, seasonId })` (recarregado quando `viewScope`, `activeFarmId` ou `activeSeason?.id` mudam). Todos os KPIs (`unique_animals`, `lot_participations`, `inseminated_qty`, `diagnosed_qty`, `pregnant_qty`, `pending_dg`, `p4_losses_qty`, `by_lot.length`, `unassigned_season_lots_count`) vêm da mesma fonte do servidor usada por `/reports`. Removida a soma paralela `totalUnique`. Erro de consulta exibido em banner vermelho visível (nunca zero silencioso).
+- `src/app/import/page.tsx`: usa `{ farms, activeFarmId, activeFarm, setActiveFarmId, loading: farmLoading } = useActiveFarm()`, sincroniza `resolvedFarmId`, exibe `'Carregando fazenda ativa...'` durante o carregamento, mostra `resolvedFarm.name` assim que disponível e usa `resolvedFarmId` na validação/importação.
+
+### Antes / Depois e Verificações Executadas
+| Verificação | Antes | Depois / Obtido | Status |
+|---|---|---|---|
+| SQL staging (`fn_get_reproductive_metrics`, role `authenticated`, org `dae99a7a-...`, farm `4481065a-...`) | — | `unique_animals = 3`, `lot_participations = 4`, `inseminated_qty = 2`, `diagnosed_qty = 2`, `pregnant_qty = 1`, `empty_qty = 1`, `pregnancy_rate = 50` (`50,0% (1/2)`) | **PASS** |
+| Regressão `F2-RECHECK` | `10` doses livres | `f2_recheck_free = 10` | **PASS** |
+| `npx tsc --noEmit` | — | `TSC_EXIT=0` (0 erros) | **PASS** |
+| `npx eslint src/app/page.tsx src/app/import/page.tsx` | — | `LINT_EXIT=0` (0 erros e 0 warnings) | **PASS** |
+| Reteste visual no Preview Vercel (`/` e `/import`) | Dashboard `4` únicas / `4` part.; `/import` aviso contraditório | Pendente de deploy e reconferência do Muse no Preview autenticado | **`NOT EXECUTED`** |
+
+### Ambiente e veredito atualizado
+- **Ambiente:** branch `staging`, Supabase staging `jqdfurmccmshsilwldnh`. Produção (`skjllqqdhtbrwspwxgqe`), `main` e `.env.local` **intocados**.
+- **Commit da correção:** *(commit imediatamente seguinte na branch `staging` — `git log -1`)*
+- **Veredito atualizado da Fase 4:** **`PARCIAL`** *(divergência de matrizes únicas corrigida na fonte compartilhada e aviso de fazenda em `/import` corrigido; aguardando reconferência ao vivo do Muse no Preview Vercel antes da Fase 5).*
+
+---
+
 *Fim da Fase 4. Nenhuma outra fase foi iniciada.*
