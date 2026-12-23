@@ -196,10 +196,10 @@ export default function SyncStatusBadge({ onOpenPrepModal }: SyncStatusBadgeProp
                 </div>
               )}
               <div>
-                <p className="text-xs font-bold text-white">
-                  {syncState.isOnline ? 'Conexão Estabelecida' : 'Modo Curral Ativo'}
+                <p className="text-xs font-bold text-white">Sincronização & Offline</p>
+                <p className="text-[10px] text-slate-400 font-mono">
+                  {syncState.isOnline ? 'Conexão Estabelecida' : 'Modo Curral Ativo'} • v{syncState.appVersion}
                 </p>
-                <p className="text-[10px] text-slate-400 font-mono">v{syncState.appVersion}</p>
               </div>
             </div>
 

@@ -16,10 +16,11 @@ import {
   type OfflineVeterinarian,
   type OfflineManagementEvent,
   type OfflineGeneticStockOption,
+  type OfflineGeneticReservation,
   type SyncConflictItem
 } from './offlineDb';
 
-export const APP_VERSION = '2026.12.23-p3';
+export const APP_VERSION = '2026.12.23-p3.1';
 
 export interface SyncState {
   isOnline: boolean;
@@ -36,12 +37,111 @@ export interface CurralPrepResult {
   ready: boolean;
   appVersion: string;
   routesCached: boolean;
+  cachedRoutesCount: number;
+  requiredRoutesCount: number;
   farmLoaded: boolean;
   seasonLoaded: boolean;
   lotsCount: number;
   animalsCount: number;
   batchesCount: number;
+  totalFreeDoses: number;
+  reservationsCount: number;
+  reservationsLoaded: boolean;
   missingItems: string[];
+  errors: string[];
+}
+
+export interface CurralPrepChecklistInput {
+  farmLoaded: boolean;
+  seasonLoaded: boolean;
+  routesCached: boolean;
+  lotsError: string | null;
+  serverLotsCount: number;
+  localLotsCount: number;
+  animalsError: string | null;
+  serverAnimalsCount: number;
+  localAnimalsCount: number;
+  stockError: string | null;
+  serverBatchesCount: number;
+  localBatchesCount: number;
+  reservationsError: string | null;
+  serverReservationsCount: number;
+  localReservationsCount: number;
+  protocolsError: string | null;
+  protocolsLoaded: boolean;
+  extraErrors?: string[];
+}
+
+export function evaluateCurralPrepChecklist(input: CurralPrepChecklistInput): {
+  ready: boolean;
+  missingItems: string[];
+  errors: string[];
+} {
+  const missingItems: string[] = [];
+  const errors: string[] = [];
+
+  const pushError = (msg: string | null) => {
+    if (msg) errors.push(msg);
+  };
+
+  pushError(input.lotsError);
+  pushError(input.animalsError);
+  pushError(input.stockError);
+  pushError(input.reservationsError);
+  pushError(input.protocolsError);
+  if (input.extraErrors) {
+    for (const err of input.extraErrors) {
+      if (err) errors.push(err);
+    }
+  }
+
+  if (!input.farmLoaded) {
+    missingItems.push('Dados da fazenda');
+  }
+  if (!input.seasonLoaded) {
+    missingItems.push('Estação reprodutiva ativa');
+  }
+  if (!input.routesCached) {
+    missingItems.push('Cache completo de rotas offline (PWA)');
+  }
+
+  if (input.lotsError) {
+    missingItems.push('Lotes IATF (erro de consulta)');
+  } else if (input.serverLotsCount > 0 && input.localLotsCount === 0) {
+    missingItems.push('Lotes IATF não gravados na base local');
+  } else if (input.localLotsCount === 0) {
+    missingItems.push('Nenhum lote selecionado/disponível');
+  }
+
+  if (input.animalsError) {
+    missingItems.push('Matrizes dos lotes (erro de consulta)');
+  } else if (input.serverAnimalsCount > 0 && input.localAnimalsCount === 0) {
+    missingItems.push('Matrizes não gravadas na base local');
+  }
+
+  if (input.stockError) {
+    missingItems.push('Preparo Parcial — partidas de sêmen não baixadas (erro de consulta)');
+  } else if (input.serverBatchesCount > 0 && input.localBatchesCount === 0) {
+    missingItems.push('Preparo Parcial — partidas de sêmen não baixadas');
+  } else if (input.localBatchesCount === 0) {
+    missingItems.push('Sem partidas disponíveis no estoque genético');
+  }
+
+  if (input.reservationsError) {
+    missingItems.push('Reservas de estoque genético (erro de consulta)');
+  } else if (input.serverReservationsCount > 0 && input.localReservationsCount === 0) {
+    missingItems.push('Reservas não gravadas na base local');
+  }
+
+  if (input.protocolsError || !input.protocolsLoaded) {
+    missingItems.push('Protocolos hormonais');
+  }
+
+  return {
+    ready: missingItems.length === 0 && errors.length === 0,
+    missingItems,
+    errors,
+  };
 }
 
 export interface QueueSnapshot {
@@ -1387,7 +1487,7 @@ class SyncEngine {
     onProgress?: (progress: { step: string; percent: number }) => void
   ): Promise<CurralPrepResult> {
     const supabase = createClient();
-    const missingItems: string[] = [];
+    const extraErrors: string[] = [];
     const updateProgress = (step: string, percent: number) => {
       if (onProgress) onProgress({ step, percent });
     };
@@ -1402,26 +1502,26 @@ class SyncEngine {
       .eq('id', farmId)
       .single();
 
-    const farmLoaded = Boolean(farmData && !farmErr);
-    if (farmData) {
+    if (farmErr) {
+      extraErrors.push(`Fazenda: ${farmErr.message}`);
+    } else if (farmData) {
       await offlineDb.farms.put(farmData as OfflineFarm);
       if (farmData.organization_id && typeof window !== 'undefined') {
         localStorage.setItem('iatf_current_org_id', farmData.organization_id);
       }
-    } else {
-      missingItems.push('Dados da fazenda');
     }
 
-    const orgId = farmData?.organization_id;
+    const orgId =
+      farmData?.organization_id ||
+      (typeof window !== 'undefined' ? localStorage.getItem('iatf_current_org_id') || undefined : undefined);
 
     let seasonsQuery = supabase.from('reproductive_seasons').select('*');
     if (orgId) seasonsQuery = seasonsQuery.eq('organization_id', orgId);
     const { data: seasonsData, error: seasonsErr } = await seasonsQuery;
-    const seasonLoaded = Boolean(!seasonsErr && seasonsData && seasonsData.length > 0);
-    if (seasonLoaded) {
+    if (seasonsErr) {
+      extraErrors.push(`Estações reprodutivas: ${seasonsErr.message}`);
+    } else if (seasonsData && seasonsData.length > 0) {
       await offlineDb.seasons.bulkPut(seasonsData as OfflineSeason[]);
-    } else {
-      missingItems.push('Estação reprodutiva ativa');
     }
 
     // 1b. Raças, Categorias e Retiros/Propriedades da Fazenda
@@ -1439,11 +1539,17 @@ class SyncEngine {
         supabase.from('properties').select('*').eq('farm_id', farmId),
       ]);
 
-      if (breedsRes.data && breedsRes.data.length > 0) await offlineDb.breeds.bulkPut(breedsRes.data as OfflineBreed[]);
-      if (catsRes.data && catsRes.data.length > 0) await offlineDb.categories.bulkPut(catsRes.data as OfflineCategory[]);
-      if (propsRes.data && propsRes.data.length > 0) await offlineDb.properties.bulkPut(propsRes.data as OfflineProperty[]);
+      if (breedsRes.error) extraErrors.push(`Raças: ${breedsRes.error.message}`);
+      else if (breedsRes.data && breedsRes.data.length > 0) await offlineDb.breeds.bulkPut(breedsRes.data as OfflineBreed[]);
+
+      if (catsRes.error) extraErrors.push(`Categorias: ${catsRes.error.message}`);
+      else if (catsRes.data && catsRes.data.length > 0) await offlineDb.categories.bulkPut(catsRes.data as OfflineCategory[]);
+
+      if (propsRes.error) extraErrors.push(`Propriedades/Retiros: ${propsRes.error.message}`);
+      else if (propsRes.data && propsRes.data.length > 0) await offlineDb.properties.bulkPut(propsRes.data as OfflineProperty[]);
     } catch (e) {
-      console.warn('Aviso ao sincronizar raças/categorias para o curral:', e);
+      const msg = e instanceof Error ? e.message : 'erro inesperado';
+      extraErrors.push(`Raças/categorias/retiros: ${msg}`);
     }
 
     // 2. Lotes de IATF
@@ -1456,16 +1562,16 @@ class SyncEngine {
     }
     const { data: lotsData, error: lotsErr } = await lotQuery;
     const downloadedLots = (lotsData as OfflineLot[]) || [];
-    if (lotsErr) {
-      missingItems.push('Lotes IATF');
-    } else if (downloadedLots.length > 0) {
+    const lotsError = lotsErr ? `Lotes IATF: ${lotsErr.message}` : null;
+    if (!lotsErr && downloadedLots.length > 0) {
       await offlineDb.lots.bulkPut(downloadedLots);
     }
 
     // 3. Vínculos de Animais nos Lotes (com tombstone para lotes baixados)
     updateProgress('Baixando matrizes e fichas zootécnicas...', 50);
     const targetLotIds = downloadedLots.map((l) => l.id);
-    let downloadedLotAnimalsCount = 0;
+    let serverAnimalsCount = 0;
+    let animalsError: string | null = null;
     const protectedQueue = await offlineDb.sync_queue.toArray();
     const protectedLotAnimalIds = new Set(
       protectedQueue
@@ -1485,9 +1591,9 @@ class SyncEngine {
         .in('lot_id', targetLotIds);
 
       if (laErr) {
-        missingItems.push('Vínculos de matrizes nos lotes');
+        animalsError = `Vínculos de matrizes: ${laErr.message}`;
       } else if (lotAnimalsData) {
-        downloadedLotAnimalsCount = lotAnimalsData.length;
+        serverAnimalsCount = lotAnimalsData.length;
         const serverIds = new Set(lotAnimalsData.map((r) => r.id as string));
         const toPut = lotAnimalsData.filter((r) => !protectedLotAnimalIds.has(r.id as string));
         if (toPut.length > 0) {
@@ -1502,8 +1608,10 @@ class SyncEngine {
         const animalIds = Array.from(new Set(lotAnimalsData.map((la) => la.animal_id)));
         for (let i = 0; i < animalIds.length; i += 200) {
           const chunk = animalIds.slice(i, i + 200);
-          const { data: animalsData } = await supabase.from('animals').select('*').in('id', chunk);
-          if (animalsData && animalsData.length > 0) {
+          const { data: animalsData, error: aErr } = await supabase.from('animals').select('*').in('id', chunk);
+          if (aErr) {
+            animalsError = `Cadastro de matrizes: ${aErr.message}`;
+          } else if (animalsData && animalsData.length > 0) {
             await offlineDb.animals.bulkPut(animalsData.map((a) => ({ ...a, ear_tag: a.tag_number })) as OfflineAnimal[]);
           }
         }
@@ -1511,18 +1619,19 @@ class SyncEngine {
     }
 
     // 4. Protocolos Reprodutivos
-    updateProgress('Baixando protocolos hormonais...', 70);
-    const { data: protocolsData } = await supabase.from('protocols').select('*, protocol_steps(*)');
-    if (protocolsData && protocolsData.length > 0) {
+    updateProgress('Baixando protocolos hormonais...', 65);
+    const { data: protocolsData, error: protocolsErr } = await supabase.from('protocols').select('*, protocol_steps(*)');
+    const protocolsError = protocolsErr ? `Protocolos hormonais: ${protocolsErr.message}` : null;
+    if (!protocolsErr && protocolsData && protocolsData.length > 0) {
       await offlineDb.protocols.bulkPut(protocolsData as OfflineProtocol[]);
-    } else {
-      missingItems.push('Protocolos hormonais');
     }
 
-    // 5. Touros e Estoque Genético da Fonte Única (v_genetic_inventory_available)
-    updateProgress('Baixando reprodutores e estoque genético único...', 85);
-    const { data: bullsData } = await supabase.from('bulls').select('*, breeds(id, name)');
-    if (bullsData && bullsData.length > 0) {
+    // 5. Touros, Estoque Genético da Fonte Única e Reservas Ativas
+    updateProgress('Baixando reprodutores, partidas e reservas...', 80);
+    const { data: bullsData, error: bullsErr } = await supabase.from('bulls').select('*, breeds(id, name)');
+    if (bullsErr) {
+      extraErrors.push(`Reprodutores: ${bullsErr.message}`);
+    } else if (bullsData && bullsData.length > 0) {
       await offlineDb.bulls.bulkPut(bullsData as OfflineBull[]);
     }
 
@@ -1530,9 +1639,12 @@ class SyncEngine {
     if (orgId) stockQuery = stockQuery.eq('organization_id', orgId);
     const { data: stockData, error: stockErr } = await stockQuery;
     const downloadedBatches = (stockData as unknown as OfflineGeneticStockOption[]) || [];
-    if (stockErr) {
-      missingItems.push('Estoque genético da fonte única');
-    } else {
+    const stockError = stockErr ? `Estoque genético (v_genetic_inventory_available): ${stockErr.message}` : null;
+    const serverBatchesCount = stockErr
+      ? 0
+      : downloadedBatches.filter((b) => Number(b.quantity_free || 0) > 0).length;
+
+    if (!stockErr) {
       const serverBalIds = new Set(downloadedBatches.map((b) => b.balance_id));
       if (downloadedBatches.length > 0) {
         await offlineDb.genetic_stock_available.bulkPut(downloadedBatches);
@@ -1544,11 +1656,40 @@ class SyncEngine {
       }
     }
 
+    let reservationsQuery = supabase
+      .from('genetic_inventory_reservations')
+      .select('id, organization_id, farm_id, lot_id, batch_id, tank_id, canister_id, owner_client_id, quantity_reserved, quantity_consumed, quantity_released, status, expires_at, updated_at')
+      .eq('status', 'active');
+    if (orgId) reservationsQuery = reservationsQuery.eq('organization_id', orgId);
+    const { data: reservationsData, error: reservationsErr } = await reservationsQuery;
+    const downloadedReservations = (reservationsData as unknown as OfflineGeneticReservation[]) || [];
+    const reservationsError = reservationsErr
+      ? `Reservas de estoque (genetic_inventory_reservations): ${reservationsErr.message}`
+      : null;
+    const serverReservationsCount = reservationsErr ? 0 : downloadedReservations.length;
+
+    if (!reservationsErr) {
+      const serverResIds = new Set(downloadedReservations.map((r) => r.id));
+      if (downloadedReservations.length > 0) {
+        await offlineDb.genetic_reservations.bulkPut(downloadedReservations);
+      }
+      const localRes = await offlineDb.genetic_reservations.toArray();
+      const staleRes = localRes
+        .filter((r) => !orgId || r.organization_id === orgId)
+        .map((r) => r.id)
+        .filter((id) => !serverResIds.has(id));
+      if (staleRes.length > 0) {
+        await offlineDb.genetic_reservations.bulkDelete(staleRes);
+      }
+    }
+
     // 6. Manejos
-    updateProgress('Baixando histórico de manejos reprodutivos...', 92);
+    updateProgress('Baixando histórico de manejos reprodutivos...', 90);
     try {
-      const { data: managementsData } = await supabase.from('animal_managements').select('*').eq('farm_id', farmId);
-      if (managementsData && managementsData.length > 0) {
+      const { data: managementsData, error: mgmtErr } = await supabase.from('animal_managements').select('*').eq('farm_id', farmId);
+      if (mgmtErr) {
+        extraErrors.push(`Histórico de manejos: ${mgmtErr.message}`);
+      } else if (managementsData && managementsData.length > 0) {
         await offlineDb.animal_managements.bulkPut(
           managementsData.map((m: Record<string, unknown>): OfflineManagementRecord => ({
             ...m,
@@ -1567,39 +1708,94 @@ class SyncEngine {
         );
       }
     } catch (e) {
-      console.warn('Aviso ao baixar manejos reprodutivos para o curral:', e);
+      const msg = e instanceof Error ? e.message : 'erro inesperado';
+      extraErrors.push(`Histórico de manejos: ${msg}`);
     }
 
-    // 7. Verifica rotas pré-cacheadas pelo Service Worker
+    // 7. Conferência real diretamente na base local (IndexedDB)
+    updateProgress('Conferindo dados gravados na base local...', 96);
+    const localFarm = await offlineDb.farms.get(farmId);
+    const farmLoaded = Boolean(localFarm);
+
+    const allLocalSeasons = await offlineDb.seasons.toArray();
+    const seasonLoaded = allLocalSeasons.filter((s) => !orgId || s.organization_id === orgId).length > 0;
+
+    const allLocalProtocols = await offlineDb.protocols.toArray();
+    const protocolsLoaded = allLocalProtocols.length > 0;
+
+    let localLotsCount = 0;
+    let localAnimalsCount = 0;
+    if (targetLotIds.length > 0) {
+      const localLots = await offlineDb.lots.bulkGet(targetLotIds);
+      localLotsCount = localLots.filter(Boolean).length;
+      const localLotAnimals = await offlineDb.lot_animals.where('lot_id').anyOf(targetLotIds).toArray();
+      localAnimalsCount = localLotAnimals.length;
+    }
+
+    const allLocalStock = await offlineDb.genetic_stock_available.toArray();
+    const localStockRows = allLocalStock.filter(
+      (b) => (!orgId || b.organization_id === orgId) && b.material_type === 'SEMEN' && Number(b.quantity_free || 0) > 0
+    );
+    const localBatchesCount = localStockRows.length;
+    const localTotalFreeDoses = localStockRows.reduce((acc, row) => acc + Number(row.quantity_free || 0), 0);
+
+    const allLocalReservations = await offlineDb.genetic_reservations.toArray();
+    const localReservationsCount = allLocalReservations.filter(
+      (r) => (!orgId || r.organization_id === orgId) && r.status === 'active'
+    ).length;
+
+    // 8. Verifica rotas pré-cacheadas pelo Service Worker
+    const requiredRoutes = ['/', '/lots', '/animals', '/agenda', '/estoque-semen'];
+    let cachedRoutesCount = 0;
     let routesCached = false;
     if (typeof window !== 'undefined' && 'caches' in window) {
-      const requiredRoutes = ['/', '/lots', '/animals', '/agenda', '/estoque-semen'];
       const results = await Promise.all(requiredRoutes.map((r) => caches.match(r)));
-      routesCached = results.every(Boolean);
-    }
-    if (!routesCached) {
-      missingItems.push('Cache completo de rotas offline (PWA)');
-    }
-    if (downloadedLots.length === 0) {
-      missingItems.push('Nenhum lote selecionado/disponível');
-    }
-    if (downloadedBatches.length === 0) {
-      missingItems.push('Sem partidas disponíveis no estoque genético');
+      cachedRoutesCount = results.filter(Boolean).length;
+      routesCached = cachedRoutesCount === requiredRoutes.length;
     }
 
-    const ready = missingItems.length === 0;
-    updateProgress(ready ? 'Base local pronta para o curral!' : 'Preparo parcial concluído — verifique pendências.', 100);
-
-    return {
-      ready,
-      appVersion: APP_VERSION,
-      routesCached,
+    const evaluation = evaluateCurralPrepChecklist({
       farmLoaded,
       seasonLoaded,
-      lotsCount: downloadedLots.length,
-      animalsCount: downloadedLotAnimalsCount,
-      batchesCount: downloadedBatches.length,
-      missingItems,
+      routesCached,
+      lotsError,
+      serverLotsCount: downloadedLots.length,
+      localLotsCount,
+      animalsError,
+      serverAnimalsCount,
+      localAnimalsCount,
+      stockError,
+      serverBatchesCount,
+      localBatchesCount,
+      reservationsError,
+      serverReservationsCount,
+      localReservationsCount,
+      protocolsError,
+      protocolsLoaded,
+      extraErrors,
+    });
+
+    updateProgress(
+      evaluation.ready ? 'Base local pronta para o curral!' : 'Preparo parcial concluído — verifique pendências.',
+      100
+    );
+
+    return {
+      ready: evaluation.ready,
+      appVersion: APP_VERSION,
+      routesCached,
+      cachedRoutesCount,
+      requiredRoutesCount: requiredRoutes.length,
+      farmLoaded,
+      seasonLoaded,
+      lotsCount: localLotsCount,
+      animalsCount: localAnimalsCount,
+      batchesCount: localBatchesCount,
+      totalFreeDoses: localTotalFreeDoses,
+      reservationsCount: localReservationsCount,
+      reservationsLoaded: !reservationsError,
+      missingItems: evaluation.missingItems,
+      errors: evaluation.errors,
     };
   }
 

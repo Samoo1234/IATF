@@ -30,6 +30,8 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
   const [selectedLotIds, setSelectedLotIds] = useState<string[]>([]);
   const [downloadAll, setDownloadAll] = useState(true);
   const [isLoadingLots, setIsLoadingLots] = useState(false);
+  const [lotsLoaded, setLotsLoaded] = useState(false);
+  const [lotsLoadError, setLotsLoadError] = useState<string | null>(null);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
@@ -38,18 +40,31 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !activeFarmId) return;
+    if (!isOpen) return;
+    setDownloadResult(null);
+    setErrorMsg(null);
+    setLotsLoadError(null);
+    setLotsLoaded(false);
+
+    if (!activeFarmId) return;
 
     let mounted = true;
     async function loadFarmLots() {
       setIsLoadingLots(true);
+      setLotsLoadError(null);
       try {
-        const loadedLots = await getLots(false, activeFarmId!);
+        const loadedLots = await getLots(true, activeFarmId!);
         if (!mounted) return;
         setLots(loadedLots);
         setSelectedLotIds(loadedLots.map((l) => l.id));
+        setLotsLoaded(true);
       } catch (err) {
         console.error('Erro ao carregar lotes para o curral:', err);
+        if (!mounted) return;
+        const msg = err instanceof Error ? err.message : 'Falha ao consultar lotes ativos no servidor.';
+        setLotsLoadError(msg);
+        setLots([]);
+        setLotsLoaded(false);
       } finally {
         if (mounted) setIsLoadingLots(false);
       }
@@ -157,14 +172,32 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </div>
 
               {downloadAll ? (
-                <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Todos os lotes ativos ({lots.length}) e suas matrizes serão verificados.</span>
+                <div className="space-y-2">
+                  <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      {isLoadingLots
+                        ? 'Consultando lotes ativos...'
+                        : lotsLoadError
+                        ? 'Lotes a conferir no download'
+                        : lotsLoaded && lots.length > 0
+                        ? `Todos os lotes ativos (${lots.length}) e suas matrizes serão baixados e conferidos.`
+                        : 'Lotes a conferir no download (nenhum lote listado antes da sincronização).'}
+                    </span>
+                  </div>
+                  {lotsLoadError && (
+                    <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-[11px] text-red-400 flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Erro ao consultar lotes: {lotsLoadError}</span>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
                   {isLoadingLots ? (
-                    <p className="text-xs text-slate-500 py-3 text-center">Carregando lotes...</p>
+                    <p className="text-xs text-slate-500 py-3 text-center">Consultando lotes ativos...</p>
+                  ) : lotsLoadError ? (
+                    <p className="text-xs text-red-400 py-3 text-center">Erro ao consultar lotes: {lotsLoadError}</p>
                   ) : lots.length === 0 ? (
                     <p className="text-xs text-slate-500 py-3 text-center">Nenhum lote cadastrado.</p>
                   ) : (
@@ -207,10 +240,12 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 Checklist que será validado:
               </p>
               <div className="grid grid-cols-2 gap-1 text-[10px]">
+                <span>• Fazenda e Estação</span>
                 <span>• Rotas PWA em cache</span>
-                <span>• Estação e fazenda</span>
                 <span>• Lotes e matrizes</span>
-                <span>• Estoque genético único</span>
+                <span>• Partidas/Saldos de sêmen</span>
+                <span>• Reservas ativas</span>
+                <span>• Versão do app ({APP_VERSION})</span>
               </div>
             </div>
 
@@ -275,15 +310,18 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </div>
               <div className="p-2 rounded-xl bg-slate-900/50">
                 <p className="text-lg font-mono font-black text-sky-400">{downloadResult.lotsCount}</p>
-                <p className="text-[10px] text-slate-400 font-medium">Lotes IATF</p>
+                <p className="text-[10px] text-slate-400 font-medium">Lotes</p>
               </div>
-              <div className="p-2 rounded-xl bg-slate-900/50">
-                <p className="text-lg font-mono font-black text-amber-400">{downloadResult.batchesCount}</p>
-                <p className="text-[10px] text-slate-400 font-medium">Saldos Únicos</p>
+              <div className="p-2 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                <p className={`text-lg font-mono font-black ${downloadResult.batchesCount > 0 ? 'text-amber-400' : 'text-rose-400'}`}>
+                  {downloadResult.batchesCount}
+                </p>
+                <p className="text-[10px] text-slate-400 font-medium">Partidas Sêmen</p>
+                <p className="text-[9px] text-slate-500 font-mono">{downloadResult.totalFreeDoses} doses</p>
               </div>
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] space-y-1">
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] space-y-1.5">
               <div className="flex justify-between">
                 <span className="text-slate-400">Fazenda:</span>
                 <span className={downloadResult.farmLoaded ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
@@ -299,7 +337,35 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               <div className="flex justify-between">
                 <span className="text-slate-400">Rotas PWA em cache:</span>
                 <span className={downloadResult.routesCached ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
-                  {downloadResult.routesCached ? 'OK' : 'Parcial'}
+                  {downloadResult.routesCached
+                    ? `OK (${downloadResult.cachedRoutesCount}/${downloadResult.requiredRoutesCount})`
+                    : `Parcial (${downloadResult.cachedRoutesCount}/${downloadResult.requiredRoutesCount})`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Lotes na base local:</span>
+                <span className={downloadResult.lotsCount > 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                  {downloadResult.lotsCount} lote(s)
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Matrizes na base local:</span>
+                <span className={downloadResult.animalsCount > 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                  {downloadResult.animalsCount} matriz(es)
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Partidas/Saldos de sêmen:</span>
+                <span className={downloadResult.batchesCount > 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {downloadResult.batchesCount} partida(s) ({downloadResult.totalFreeDoses} doses)
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Reservas ativas:</span>
+                <span className={downloadResult.reservationsLoaded ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {downloadResult.reservationsLoaded
+                    ? `${downloadResult.reservationsCount} reserva(s)`
+                    : 'Erro ao consultar'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -314,6 +380,17 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 <ul className="list-disc pl-4 space-y-0.5">
                   {downloadResult.missingItems.map((m) => (
                     <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {downloadResult.errors.length > 0 && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-[11px] space-y-1">
+                <p className="font-bold">Erros de consulta no download:</p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {downloadResult.errors.map((e, idx) => (
+                    <li key={`${idx}-${e}`}>{e}</li>
                   ))}
                 </ul>
               </div>

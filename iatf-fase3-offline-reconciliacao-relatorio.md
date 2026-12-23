@@ -120,4 +120,50 @@ Executada em transação com rollback automático (`PHASE3_TEST_REPORT`) usando 
 
 ---
 
+## 7. Correção Curta — Checklist Real de Preparo do Curral (`2026-12-23`)
+
+### Evidência da reconferência do Muse no Preview staging
+- **PASS:** saldo `F2-RECHECK` permanece `10` no estoque e dashboard; painel `"Sincronização & Offline"` com pendentes `0` e último sync; badge Fase 1 e seletor IA Fase 2 sem regressão.
+- **FAIL:** `"Preparar para o Curral (Offline)"` declarou `"Base Local Pronta!"` e `"Pronto para o Campo!"` com `Lotes = 2`, `Matrizes = 4`, **`Partidas Sêmen = 0`** (mesmo existindo `F2-RECHECK` com 10 doses em `v_genetic_inventory_available`). Antes do download exibia `"Todos os lotes ativos (0)"` mesmo com 2 lotes existentes. Faltavam status de reservas, rotas PWA e versão do app no checklist, e o banner não emitia `"Preparo Parcial"`.
+
+### Causa raiz identificada
+1. **`CurralPrepModal.tsx`:** chamava `getLots(false, activeFarmId)` (cache local possivelmente vazio/desatualizado) e renderizava `lots.length` como `(0)` durante carregamento ou erro; não exibia `totalFreeDoses`, reservas ativas nem erros de consulta.
+2. **`syncEngine.ts` (`downloadFarmDataForCurral`):**
+   - Contava `downloadedLots.length`, `downloadedLotAnimalsCount` e `downloadedBatches.length` a partir da resposta da rede, em vez de re-ler diretamente o **IndexedDB (`offlineDb`)** após `bulkPut`.
+   - Não baixava nem conferia `genetic_inventory_reservations`.
+   - Não expunha `errors` de todas as consultas (`farms`, `reproductive_seasons`, `breeds`, `animal_categories`, `properties`, `iatf_lots`, `iatf_lot_animals`, `animals`, `protocols`, `bulls`, `v_genetic_inventory_available`, `genetic_inventory_reservations`, `animal_managements`), permitindo falso zero silencioso.
+   - Não diferenciava `serverBatchesCount > 0 && localBatchesCount === 0` com a mensagem `"Preparo Parcial — partidas de sêmen não baixadas"`.
+3. **Possível defasagem de deploy:** o commit `cbd31ef` já havia corrigido parte do modal, mas o reteste ocorreu próximo ao push anterior; esta correção sobe `APP_VERSION` para **`2026.12.23-p3.1`** para identificação inequívoca na tela e no painel de sync.
+
+### Arquivos alterados
+- `src/lib/offline/offlineDb.ts`: interface `OfflineGeneticReservation` e store `genetic_reservations` no Dexie **`version(7)`**.
+- `src/lib/offline/syncEngine.ts`:
+  - `APP_VERSION = '2026.12.23-p3.1'`.
+  - Função pura exportada `evaluateCurralPrepChecklist(...)` avaliando `farmLoaded`, `seasonLoaded`, `routesCached`, lotes, matrizes, partidas/saldos de sêmen (`serverBatchesCount > 0 && localBatchesCount === 0` ou `stockError` → `"Preparo Parcial — partidas de sêmen não baixadas"`), reservas ativas, protocolos e `errors`.
+  - `downloadFarmDataForCurral(...)` checa `{ error }` em todas as consultas Supabase, baixa `genetic_inventory_reservations` (`status = 'active'`), executa tombstone e **re-lê diretamente do IndexedDB (`offlineDb`)** para retornar `CurralPrepResult` com `cachedRoutesCount`, `requiredRoutesCount`, `totalFreeDoses`, `reservationsCount`, `reservationsLoaded`, `missingItems` e `errors`.
+- `src/components/offline/CurralPrepModal.tsx`:
+  - Usa `getLots(true, activeFarmId)` e reseta estados ao abrir.
+  - Nunca exibe `(0)` falso durante carregamento/erro (`"Consultando lotes ativos..."` / `"Lotes a conferir no download"` + alerta de erro visível).
+  - Checklist completo antes e depois do download: **Fazenda**, **Estação reprodutiva**, **Rotas PWA (`x/5`)**, **Lotes na base local**, **Matrizes na base local**, **Partidas/Saldos de sêmen (`X partida(s) (Y doses)`)**, **Reservas ativas** e **Versão do app**.
+  - Exibe `"Base Local Pronta!"` / `"Pronto para o Campo!"` **somente** quando `ready === true`; caso contrário `"Preparo Parcial"` listando todas as pendências e erros.
+- `src/components/offline/SyncStatusBadge.tsx`: cabeçalho explícito `"Sincronização & Offline"` com status e `v2026.12.23-p3.1`, mantendo contadores rotulados **Pendentes**, **Falhos** e **Conflitos** sempre visíveis mesmo quando `0`.
+
+### Antes / Depois e Verificações Executadas
+| Verificação | Antes | Depois / Obtido | Status |
+|---|---|---|---|
+| SQL staging `jqdfurmccmshsilwldnh` (`v_genetic_inventory_available`, org `dae99a7a-fda3-45ac-8938-a323bb4a8a79`, `SEMEN`) | — | `stock_rows = 1`, `total_free_doses = 10`, `batch_number = 'F2-RECHECK'` (confirmado também com role `authenticated` + JWT de membro ativo: `stock_rows = 1`, `total_free_doses = 10`, `active_reservations = 0`) | **PASS** |
+| `evaluateCurralPrepChecklist` — Controle positivo (`F2-RECHECK`: 2 lotes, 4 matrizes, 1 partida, 0 reservas, tudo OK) | Não existia helper puro | `{"ready":true,"missingItems":[],"errors":[]}` | **PASS** |
+| `evaluateCurralPrepChecklist` — Negativa A (servidor tem 1 partida, base local ficou 0) | Não distinguia divergência servidor×local | `{"ready":false,"missingItems":["Preparo Parcial — partidas de sêmen não baixadas"],"errors":[]}` | **PASS** |
+| `evaluateCurralPrepChecklist` — Negativa B (erro de consulta em `v_genetic_inventory_available`) | Risco de falso zero | `{"ready":false,"missingItems":["Preparo Parcial — partidas de sêmen não baixadas (erro de consulta)"],"errors":["Estoque genético (v_genetic_inventory_available): permission denied"]}` | **PASS** |
+| `npx tsc --noEmit` | — | `TSC_EXIT=0` (0 erros) | **PASS** |
+| `npx eslint` nos 4 arquivos alterados | — | `LINT_EXIT=0` (0 erros e 0 warnings) | **PASS** |
+| Reteste visual no Preview Vercel (`iatf-git-staging-...`) com `APP_VERSION 2026.12.23-p3.1` | FAIL no build anterior (`Partidas Sêmen = 0` declarado pronto) | Pendente de deploy e reteste pelo Muse no Preview autenticado | **`NOT EXECUTED`** |
+
+### Confirmação de ambiente e novo veredito
+- **Ambiente:** executado exclusivamente na branch `staging` e conferido no Supabase staging `jqdfurmccmshsilwldnh`. Produção (`skjllqqdhtbrwspwxgqe`), `main` e `.env.local` permaneceram **intocados**.
+- **Commit da correção:** *(commit imediatamente seguinte na branch `staging` — `git log -1`)*
+- **Veredito atualizado da Fase 3:** **`PARCIAL`** *(correção do checklist implementada e provada em nível de SQL staging, lógica pura, TypeScript e ESLint; aguardando reconferência ao vivo do Muse no Preview Vercel após deploy para fechamento antes da Fase 4).*
+
+---
+
 *Fim da Fase 3. Nenhuma outra fase foi iniciada.*

@@ -211,6 +211,23 @@ export interface OfflineGeneticStockOption {
   updated_at?: string;
 }
 
+export interface OfflineGeneticReservation {
+  id: string;
+  organization_id: string;
+  farm_id: string;
+  lot_id?: string | null;
+  batch_id: string;
+  tank_id: string;
+  canister_id: string;
+  owner_client_id?: string | null;
+  quantity_reserved: number;
+  quantity_consumed: number;
+  quantity_released: number;
+  status: string;
+  expires_at?: string | null;
+  updated_at?: string;
+}
+
 export interface SyncConflictItem {
   id?: number;
   event_id: string;
@@ -301,6 +318,7 @@ export class IATFOfflineDatabase extends Dexie {
   genetic_canisters!: Table<OfflineGeneticCanister, string>;
   genetic_batches!: Table<OfflineGeneticBatch, string>;
   genetic_stock_available!: Table<OfflineGeneticStockOption, string>;
+  genetic_reservations!: Table<OfflineGeneticReservation, string>;
   animal_managements!: Table<OfflineManagementRecord, string>;
   sync_queue!: Table<SyncQueueItem, number>;
   sync_conflicts!: Table<SyncConflictItem, number>;
@@ -422,6 +440,31 @@ export class IATFOfflineDatabase extends Dexie {
       genetic_canisters: 'id, tank_id, number',
       genetic_batches: 'id, farm_id, canister_id, bull_name, current_doses',
       genetic_stock_available: 'balance_id, organization_id, farm_id, batch_id, sire_id, tank_id, canister_id, owner_client_id',
+      animal_managements: 'id, lot_id, animal_id, farm_id, step_code, date, organization_id',
+      sync_queue: '++id, event_id, status, table, action, operation_type, record_id, farm_id, created_at',
+      sync_conflicts: '++id, event_id, record_id, resolved, created_at',
+      audit_log: '++id, timestamp, action, table',
+      breeds: 'id, organization_id, name',
+      categories: 'id, organization_id, name',
+      properties: 'id, farm_id, organization_id, name',
+      management_events: 'id, lot_id, farm_id, planned_date, status, organization_id',
+      veterinarians: 'id, organization_id, name, is_default',
+    });
+
+    this.version(7).stores({
+      farms: 'id, organization_id, name',
+      seasons: 'id, farm_id, status, organization_id',
+      lots: 'id, farm_id, season_id, code, status, organization_id',
+      animals: 'id, farm_id, ear_tag, tag_number, status, category, organization_id',
+      lot_animals: 'id, lot_id, animal_id, farm_id',
+      protocols: 'id, organization_id, name',
+      bulls: 'id, farm_id, name, code, organization_id',
+      semen_batches: 'id, organization_id, bull_id, batch_number',
+      genetic_tanks: 'id, farm_id, status',
+      genetic_canisters: 'id, tank_id, number',
+      genetic_batches: 'id, farm_id, canister_id, bull_name, current_doses',
+      genetic_stock_available: 'balance_id, organization_id, farm_id, batch_id, sire_id, tank_id, canister_id, owner_client_id',
+      genetic_reservations: 'id, organization_id, farm_id, lot_id, batch_id, status',
       animal_managements: 'id, lot_id, animal_id, farm_id, step_code, date, organization_id',
       sync_queue: '++id, event_id, status, table, action, operation_type, record_id, farm_id, created_at',
       sync_conflicts: '++id, event_id, record_id, resolved, created_at',
