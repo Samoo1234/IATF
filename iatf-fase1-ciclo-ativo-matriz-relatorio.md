@@ -124,4 +124,63 @@ Fixtures temporárias criadas em `Org Staging Alpha` (`FIX-LOTE-A`, `FIX-LOTE-B`
 
 ---
 
-*Fim da Fase 1. Nenhuma outra fase foi iniciada.*
+## 6. Correção Curta — Badge Prévio de Conflito (23/12/2026)
+
+- **Branch / Commit base da correção:** `staging` / `4d8fc2d11fc499e57b49397b6a4a915094798f0f` (`4d8fc2d`)
+- **Commit da correção:** *(registrado no commit imediatamente após esta atualização — `git log -1` na branch `staging`)*
+- **Ambiente executado:** exclusivamente Supabase staging **`jqdfurmccmshsilwldnh`** (`us-west-2`) e branch Git `staging`. **Produção (`skjllqqdhtbrwspwxgqe`) e `main` seguem intocadas.** `.env.local` local não foi lido nem executado.
+- **RPCs / constraints da Fase 1 alteradas:** **nenhuma** — os dados de `is_active_cycle` e `cycle_state` já estavam corretos no servidor e as policies `tenant_isolation_iatf_lot_animals` e `tenant_isolation_iatf_lots` já permitem leitura por `{authenticated}` dentro de `get_user_org_ids()`.
+
+### 6.1 Causas-raiz identificadas
+1. **Erro silencioso `PGRST201` (FK ambígua no PostgREST) em `getAvailableAnimalsForLot` (`src/lib/db.ts`):** a migration `022` criou uma segunda FK entre `iatf_lot_animals` e `iatf_lots` (`iatf_lot_animals_resynced_to_lot_id_fkey`, além de `iatf_lot_animals_lot_id_fkey`). O embed `.select('animal_id, cycle_state, iatf_lots!inner(code, status)')` falhava com `PGRST201` e retornava `data: null`; como `error` não era verificado, `conflictMap` chegava vazio. Por isso `STG-001` só era bloqueada pelo fallback `!isConflict && isPregnant` e `STG-003` aparecia livre/selecionável.
+2. **Mesmo risco `PGRST201` em outros dois embeds de `iatf_lot_animals → iatf_lots` (`src/lib/db.ts`):** `getAnimalHistory` (linha ~3331) e `getLotCategoryReports` (linha ~8521) usavam `iatf_lots` sem desambiguar a FK `iatf_lot_animals_lot_id_fkey`.
+3. **Status exibido stale + estado do botão "Selecionar Todos" (`src/app/lots/page.tsx`):**
+   - O pill de status à direita exibia `animal.reproductive_status` mesmo quando havia conflito ativo em outro lote (podendo exibir `vazia`).
+   - O rótulo `Selecionar Todos` / `Desmarcar Todos` comparava `selectedAnimalIds.length === availableAnimals.length` em vez da quantidade de matrizes **elegíveis** (não bloqueadas), e não desabilitava quando havia 0 elegíveis.
+4. **Dado stale pré-`022` no staging:** `STG-003` (`859bfa9f-4636-472e-8f39-e3fc83d6274d`) ainda tinha `animals.reproductive_status = 'vazia'` (backfill da `022` rodou antes da criação de `trg_sync_animal_reproductive_status`), embora seu vínculo ativo em `STG-LOTE-TESTE` já tivesse `cycle_state = 'em_protocolo'`, `is_active_cycle = true`.
+
+### 6.2 Arquivos alterados
+- `src/lib/db.ts`:
+  - `getAvailableAnimalsForLot` (online): substituiu o embed ambíguo `iatf_lots!inner(code, status)` por **2 queries diretas e imunes a ambiguidade de FK** (`iatf_lot_animals` filtrando `is_active_cycle = true` e `lot_id != lotId`, depois `iatf_lots` por `id`), com `console.error` em caso de falha, cobrindo `em_protocolo`, `inseminada` e `prenha`, e garantindo que `reproductive_status` retornado para exibição nunca caia para `'vazia'` quando houver conflito ativo.
+  - `getAvailableAnimalsForLot` (offline): passou a enriquecer também conflitos de outros lotes a partir de `offlineDb.lot_animals` e `offlineDb.lots`.
+  - `getAnimalHistory` e `getLotCategoryReports`: desambiguaram o embed para `iatf_lots!iatf_lot_animals_lot_id_fkey` e `iatf_lots!iatf_lot_animals_lot_id_fkey!inner`, respectivamente (nomes confirmados via `pg_constraint` no staging).
+- `src/app/lots/page.tsx`:
+  - Adicionou critério único `isAnimalBlockedForLot` (`Boolean(ext.active_lot_code) || reproductive_status === 'prenha'`) e `eligibleAvailableAnimals`.
+  - Badge prévio no formato **`Já no Lote {active_lot_code} — {active_cycle_state}`** para todo ciclo ativo incompatível (`em_protocolo`, `inseminada`, `prenha`).
+  - Pill de status à direita exibe `ext.active_cycle_state || 'em_protocolo'` quando `isConflict === true` (nunca cai para `'vazia'`).
+  - Clique bloqueado com toast nomeando lote e estado; `"Selecionar Todos"` exclui bloqueadas, compara contra `eligibleAvailableAnimals.length` e fica desabilitado quando `0` elegíveis. Matrizes livres/vazias sem ciclo ativo seguem selecionáveis normalmente.
+
+### 6.3 Evidências antes/depois no Staging (`jqdfurmccmshsilwldnh`)
+
+**Recompute do status derivado de `STG-003` (`859bfa9f-4636-472e-8f39-e3fc83d6274d`):**
+- **Antes:** `animals.reproductive_status = 'vazia'`; vínculo em `STG-LOTE-TESTE` (`f647b1be-32bf-4db5-a50e-94a151aaad2f`) já estava `cycle_state = 'em_protocolo'`, `is_active_cycle = true`, `pregnancy_status = 'pendente'`.
+- **Ação:** `SELECT public.fn_recompute_animal_reproductive_status('859bfa9f-4636-472e-8f39-e3fc83d6274d');` → retornou `'em_protocolo'`.
+- **Depois:** `animals.reproductive_status = 'em_protocolo'` (alinhado ao ciclo ativo em `STG-LOTE-TESTE`).
+
+**Simulação SQL equivalente às 2 queries de `getAvailableAnimalsForLot`:**
+
+| Cenário / Matriz | UUID | `reproductive_status` | `active_lot_code` | `active_cycle_state` | Resultado esperado na UI | Status |
+|---|---|---|---|---|---|---|
+| Abrindo `F1-RECHECK`: `STG-001` | `719d199e-2a88-49d9-beb0-121130c39423` | `prenha` | `STG-LOTE-TESTE` | `prenha` | Badge `Já no Lote STG-LOTE-TESTE — prenha`, bloqueada, fora do Selecionar Todos | **PASS (SQL)** |
+| Abrindo `F1-RECHECK`: `STG-003` | `859bfa9f-4636-472e-8f39-e3fc83d6274d` | `em_protocolo` | `STG-LOTE-TESTE` | `em_protocolo` | Badge `Já no Lote STG-LOTE-TESTE — em_protocolo`, bloqueada, fora do Selecionar Todos | **PASS (SQL)** |
+| Abrindo novo lote hipotético: `STG-002` | `8ef3df72-09cf-418d-bb55-a69c45308048` | `em_protocolo` | `F1-RECHECK` | `em_protocolo` | Badge `Já no Lote F1-RECHECK — em_protocolo`, bloqueada, fora do Selecionar Todos | **PASS (SQL)** |
+| Controle positivo (matriz livre): `STG-A01` (`Org Staging Alpha`) | `aaaaaaaa-aaaa-4aaa-8aaa-000000000091` | `vazia` | `null` | `null` | Sem badge de conflito, selecionável normalmente | **PASS (SQL)** |
+
+- **Verificações estáticas:**
+  - `npx tsc --noEmit`: **`PASS`** (exit code `0`)
+  - `npx eslint src/lib/db.ts src/app/lots/page.tsx`: **`PASS`** (exit code `0`, 0 erros, 0 warnings)
+- **Políticas RLS confirmadas (`pg_policies`):**
+  - `iatf_lot_animals`: `tenant_isolation_iatf_lot_animals` (`ALL`, `{authenticated}`, `l.organization_id IN (SELECT get_user_org_ids())`)
+  - `iatf_lots`: `tenant_isolation_iatf_lots` (`ALL`, `{authenticated}`, `organization_id IN (SELECT get_user_org_ids())`)
+
+### 6.4 Itens `NOT EXECUTED` e Veredito Atualizado
+
+| Item | Status | Motivo |
+|---|---|---|
+| Reteste visual E2E no Preview Vercel autenticado (`STG-003` com badge `"Já no Lote STG-LOTE-TESTE — em_protocolo"`, bloqueio ao clicar, `"Selecionar Todos"` desabilitado/excluindo bloqueadas, matriz livre selecionável e sem regressão em inclusão parcial/DG/Manejo Coletivo) | `NOT EXECUTED` | Aguarda deploy automático do push na branch `staging` no Preview protegido por login Vercel e reconferência do Muse; `.env.local` local aponta para produção e não foi utilizado. |
+
+- **Veredito honesto atualizado da Fase 1:** **`PARCIAL`** *(causa raiz `PGRST201` eliminada nos 3 pontos de `src/lib/db.ts`, badge/bloqueio/botão corrigidos em `src/app/lots/page.tsx`, status stale de `STG-003` sincronizado no staging, `tsc`/`eslint` `PASS` e consultas SQL `PASS`; pendente apenas a reconferência visual do Muse no Preview Vercel após deploy de `staging`).*
+
+---
+
+*Fim da correção curta da Fase 1. Nenhuma outra fase foi iniciada.*

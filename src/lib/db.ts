@@ -959,25 +959,63 @@ export async function getAvailableAnimalsForLot(lotId: string, search?: string, 
         });
       }
 
-      return allAnimals.map((a) => ({
-        id: a.id,
-        organization_id: (a.organization_id as string) || '',
-        farm_id: a.farm_id,
-        property_id: (a.property_id as string) || null,
-        tag_number: ((a.tag_number as string) || a.ear_tag) as string,
-        rfid_number: (a.rfid_number as string) || null,
-        breed_id: (a.breed_id as string) || null,
-        category_id: (a.category_id as string) || null,
-        reproductive_status: (a.reproductive_status as string) || 'vazia',
-        birth_date: (a.birth_date as string) || null,
-        sex: (a.sex as string) || 'F',
-        status: (a.status as string) || 'active',
-        notes: (a.notes as string) || null,
-        breeds: a.breed ? { name: String(a.breed) } : null,
-        animal_categories: a.category ? { name: String(a.category) } : null,
-        properties: null,
-        farms: null,
-      })) as unknown as Animal[];
+      const offlineConflictMap = new Map<string, { lot_code: string; cycle_state: string; lot_status: string }>();
+      if (allAnimals.length > 0) {
+        const candidateIds = new Set(allAnimals.map((a) => a.id));
+        const allLotAnimals = await offlineDb.lot_animals.toArray();
+        const otherActive = allLotAnimals.filter((la) => {
+          if (!candidateIds.has(la.animal_id) || la.lot_id === lotId) return false;
+          if (la.is_active_cycle === true) return true;
+          if (la.is_active_cycle === false) return false;
+          const preg = String(la.pregnancy_status || '').toLowerCase();
+          return preg === 'pendente' || preg === 'prenha';
+        });
+        if (otherActive.length > 0) {
+          const allLots = await offlineDb.lots.toArray();
+          const lotsById = new Map(allLots.map((l) => [l.id, l]));
+          for (const c of otherActive) {
+            const lotObj = lotsById.get(c.lot_id);
+            const rawCycle = String(c.cycle_state || '').trim();
+            const preg = String(c.pregnancy_status || '').toLowerCase();
+            offlineConflictMap.set(c.animal_id, {
+              lot_code: lotObj?.code || 'outro lote',
+              cycle_state: rawCycle || (preg === 'prenha' ? 'prenha' : 'em_protocolo'),
+              lot_status: lotObj?.status || '',
+            });
+          }
+        }
+      }
+
+      return allAnimals.map((a) => {
+        const conflict = offlineConflictMap.get(a.id);
+        const rawStatus = (a.reproductive_status as string) || 'vazia';
+        const effectiveStatus =
+          conflict && rawStatus.toLowerCase() === 'vazia'
+            ? conflict.cycle_state
+            : rawStatus;
+        return {
+          id: a.id,
+          organization_id: (a.organization_id as string) || '',
+          farm_id: a.farm_id,
+          property_id: (a.property_id as string) || null,
+          tag_number: ((a.tag_number as string) || a.ear_tag) as string,
+          rfid_number: (a.rfid_number as string) || null,
+          breed_id: (a.breed_id as string) || null,
+          category_id: (a.category_id as string) || null,
+          reproductive_status: effectiveStatus,
+          birth_date: (a.birth_date as string) || null,
+          sex: (a.sex as string) || 'F',
+          status: (a.status as string) || 'active',
+          notes: (a.notes as string) || null,
+          breeds: a.breed ? { name: String(a.breed) } : null,
+          animal_categories: a.category ? { name: String(a.category) } : null,
+          properties: null,
+          farms: null,
+          active_lot_code: conflict?.lot_code || null,
+          active_cycle_state: conflict?.cycle_state || null,
+          active_lot_status: conflict?.lot_status || null,
+        };
+      }) as unknown as Animal[];
     } catch (e) {
       console.warn('getAvailableAnimalsForLot offline error:', e);
       return [];
@@ -1034,30 +1072,62 @@ export async function getAvailableAnimalsForLot(lotId: string, search?: string, 
   const available = (data ?? []).filter((a) => !existingIds.has(a.id));
   if (available.length === 0) return [];
 
-  // Enriquecer com ciclo ativo em outro lote para mostrar badge de conflito e bloquear seleção incompatível
+  // Enriquecer com ciclo ativo em outro lote via 2 queries diretas (imunes à ambiguidade de FK lot_id vs resynced_to_lot_id no PostgREST)
   const animalIds = available.map((a) => a.id as string);
-  const { data: activeCycles } = await supabase
+  const { data: activeCycles, error: activeCyclesError } = await supabase
     .from('iatf_lot_animals')
-    .select('animal_id, cycle_state, iatf_lots!inner(code, status)')
+    .select('animal_id, lot_id, cycle_state, pregnancy_status')
     .in('animal_id', animalIds)
-    .eq('is_active_cycle', true);
+    .eq('is_active_cycle', true)
+    .neq('lot_id', lotId);
+
+  if (activeCyclesError) {
+    console.error('getAvailableAnimalsForLot activeCycles error:', activeCyclesError);
+  }
+
+  const conflictLotIds = Array.from(
+    new Set((activeCycles || []).map((c) => c.lot_id as string).filter(Boolean))
+  );
+  const lotMap = new Map<string, { code: string; status: string }>();
+  if (conflictLotIds.length > 0) {
+    const { data: conflictLots, error: conflictLotsError } = await supabase
+      .from('iatf_lots')
+      .select('id, code, status')
+      .in('id', conflictLotIds);
+    if (conflictLotsError) {
+      console.error('getAvailableAnimalsForLot conflictLots error:', conflictLotsError);
+    }
+    (conflictLots || []).forEach((l) => {
+      lotMap.set(l.id as string, {
+        code: (l.code as string) || 'outro lote',
+        status: (l.status as string) || '',
+      });
+    });
+  }
 
   const conflictMap = new Map<string, { lot_code: string; cycle_state: string; lot_status: string }>();
-  (activeCycles || []).forEach((c: { animal_id: string; cycle_state: string; iatf_lots: unknown }) => {
-    const lotObj = Array.isArray(c.iatf_lots)
-      ? (c.iatf_lots[0] as { code?: string; status?: string } | undefined)
-      : (c.iatf_lots as { code?: string; status?: string } | null);
-    conflictMap.set(c.animal_id, {
+  (activeCycles || []).forEach((c) => {
+    const lotObj = lotMap.get(c.lot_id as string);
+    const preg = String(c.pregnancy_status || '').toLowerCase();
+    const resolvedState =
+      (c.cycle_state as string) || (preg === 'prenha' ? 'prenha' : 'em_protocolo');
+    conflictMap.set(c.animal_id as string, {
       lot_code: lotObj?.code || 'outro lote',
-      cycle_state: c.cycle_state || 'ativo',
+      cycle_state: resolvedState,
       lot_status: lotObj?.status || '',
     });
   });
 
   return available.map((a) => {
     const conflict = conflictMap.get(a.id as string);
+    const rawStatus = String(a.reproductive_status || 'vazia');
+    const effectiveStatus =
+      conflict && rawStatus.toLowerCase() === 'vazia'
+        ? conflict.cycle_state
+        : rawStatus;
     return {
       ...a,
+      reproductive_status: effectiveStatus,
       active_lot_code: conflict?.lot_code || null,
       active_cycle_state: conflict?.cycle_state || null,
       active_lot_status: conflict?.lot_status || null,
@@ -3328,7 +3398,7 @@ export async function getAnimalHistory(animalId: string) {
       .from('iatf_lot_animals')
       .select(`
         id, ecc_ia, ecc_dg, inseminator_name, pregnancy_status, expected_parturition_date, created_at,
-        iatf_lots (code, start_date, ia_planned_date, status,
+        iatf_lots!iatf_lot_animals_lot_id_fkey (code, start_date, ia_planned_date, status,
           reproductive_seasons (name),
           protocols (name),
           properties (name)
@@ -8518,7 +8588,7 @@ export async function getLotCategoryReports(
       bull_id,
       semen_batch_id,
       inseminator_name,
-      iatf_lots!inner (
+      iatf_lots!iatf_lot_animals_lot_id_fkey!inner (
         id,
         code,
         name,

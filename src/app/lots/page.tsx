@@ -952,10 +952,17 @@ export default function LotsPage() {
     return () => clearTimeout(t);
   }, [animalSearch, showAddModal, selectedLotId, addMode, loadAvailableAnimals]);
 
+  const isAnimalBlockedForLot = (a: Animal): boolean => {
+    const ext = a as Animal & { active_lot_code?: string | null };
+    return Boolean(ext.active_lot_code) || (a.reproductive_status || '').toLowerCase() === 'prenha';
+  };
+
+  const eligibleAvailableAnimals = availableAnimals.filter((a) => !isAnimalBlockedForLot(a));
+
   const toggleSelectAnimal = (id: string) => {
     const target = availableAnimals.find((a) => a.id === id) as (Animal & { active_lot_code?: string | null; active_cycle_state?: string | null }) | undefined;
     if (target?.active_lot_code) {
-      showToast(`Matriz ${target.tag_number} já no Lote "${target.active_lot_code}" — ${target.active_cycle_state || 'ativo'}.`, 'error');
+      showToast(`Matriz ${target.tag_number} bloqueada: Já no Lote ${target.active_lot_code} — ${target.active_cycle_state || 'em_protocolo'}.`, 'error');
       return;
     }
     if ((target?.reproductive_status || '').toLowerCase() === 'prenha') {
@@ -968,14 +975,10 @@ export default function LotsPage() {
   };
 
   const toggleSelectAllAvailable = () => {
-    const eligible = availableAnimals.filter((a) => {
-      const ext = a as Animal & { active_lot_code?: string | null };
-      return !ext.active_lot_code && (a.reproductive_status || '').toLowerCase() !== 'prenha';
-    });
-    if (selectedAnimalIds.length === eligible.length && eligible.length > 0) {
+    if (selectedAnimalIds.length === eligibleAvailableAnimals.length && eligibleAvailableAnimals.length > 0) {
       setSelectedAnimalIds([]);
     } else {
-      setSelectedAnimalIds(eligible.map((a) => a.id));
+      setSelectedAnimalIds(eligibleAvailableAnimals.map((a) => a.id));
     }
   };
 
@@ -2730,9 +2733,12 @@ export default function LotsPage() {
                     <button
                       type="button"
                       onClick={toggleSelectAllAvailable}
-                      className="text-xs text-emerald-400 hover:text-emerald-300 font-semibold px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 shrink-0 cursor-pointer"
+                      disabled={eligibleAvailableAnimals.length === 0}
+                      className="text-xs text-emerald-400 hover:text-emerald-300 font-semibold px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      {selectedAnimalIds.length === availableAnimals.length ? 'Desmarcar Todos' : 'Selecionar Todos'}
+                      {selectedAnimalIds.length === eligibleAvailableAnimals.length && eligibleAvailableAnimals.length > 0
+                        ? 'Desmarcar Todos'
+                        : 'Selecionar Todos'}
                     </button>
                   )}
                 </div>
@@ -2800,7 +2806,7 @@ export default function LotsPage() {
                                 )}
                                 {isConflict && (
                                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
-                                    Já no Lote {ext.active_lot_code} — {ext.active_cycle_state || 'ativo'}
+                                    Já no Lote {ext.active_lot_code} — {ext.active_cycle_state || 'em_protocolo'}
                                   </span>
                                 )}
                                 {!isConflict && isPregnant && (
@@ -2816,7 +2822,7 @@ export default function LotsPage() {
                           </div>
 
                           <span className="text-[10px] px-2 py-0.5 rounded font-mono bg-slate-900 border border-slate-800 text-slate-300">
-                            {animal.reproductive_status}
+                            {isConflict ? (ext.active_cycle_state || 'em_protocolo') : animal.reproductive_status}
                           </span>
                         </div>
                       );
