@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { 
   getAnimalsPaginated,
+  getAnimalById,
   getAnimalHistory, 
   createAnimal, 
   updateAnimal, 
@@ -1194,7 +1195,14 @@ export default function AnimalsPage() {
           onClose={() => setMgmtModalOpen(false)}
           onSuccess={async () => {
             if (selectedAnimal) {
-              selectAnimal(selectedAnimal);
+              const [freshAnimal] = await Promise.all([
+                getAnimalById(selectedAnimal.id),
+                fetchAnimals(page, pageSize, selectedFarmFilter, query, sortOrder, true),
+              ]);
+              const updated = freshAnimal || selectedAnimal;
+              setSelectedAnimal(updated);
+              await selectAnimal(updated);
+              return;
             }
             await fetchAnimals(page, pageSize, selectedFarmFilter, query, sortOrder, true);
           }}

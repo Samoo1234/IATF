@@ -42,7 +42,7 @@ export type ManagementModalMode = 'start' | 'step_d9' | 'step_ia' | 'step_dg';
 interface AnimalManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => void | Promise<void>;
   animalId: string;
   animalTag: string;
   farmId: string;
@@ -280,7 +280,7 @@ export default function AnimalManagementModal({
           return;
         }
 
-        onSuccess();
+        await onSuccess();
         onClose();
       } else if (currentMode === 'step_d9') {
         if (!effectiveMgmt?.id) {
@@ -301,7 +301,7 @@ export default function AnimalManagementModal({
           return;
         }
 
-        onSuccess();
+        await onSuccess();
         onClose();
       } else if (currentMode === 'step_ia') {
         if (!effectiveMgmt?.id) {
@@ -325,7 +325,7 @@ export default function AnimalManagementModal({
           return;
         }
 
-        onSuccess();
+        await onSuccess();
         onClose();
       } else if (currentMode === 'step_dg') {
         if (!pregnancyStatus) {
@@ -350,7 +350,7 @@ export default function AnimalManagementModal({
           return;
         }
 
-        onSuccess();
+        await onSuccess();
         onClose();
       }
     } catch (err: unknown) {

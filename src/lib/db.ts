@@ -1412,6 +1412,7 @@ export async function getManagementEvents(forceRefresh = false, farmId?: string)
         lot_id?: string | null;
         step_code?: string;
         step_name?: string;
+        title?: string | null;
         planned_date: string;
         execution_date?: string | null;
         responsible_name?: string | null;
@@ -1427,7 +1428,7 @@ export async function getManagementEvents(forceRefresh = false, farmId?: string)
         farm_id: e.farm_id,
         lot_id: e.lot_id,
         step_code: e.step_code,
-        step_name: e.step_name || e.step_code || '',
+        step_name: e.step_name || e.title || e.step_code || '',
         planned_date: e.planned_date,
         execution_date: e.execution_date,
         responsible_name: e.responsible_name,
@@ -1574,10 +1575,9 @@ export async function insertManagementEvent(event: {
       organization_id: orgId,
       farm_id: event.farm_id,
       lot_id: event.lot_id || null,
-      title: event.title || null,
+      title: event.title || event.step_name || event.step_code,
       event_type: event.event_type || (event.lot_id ? 'lote' : 'avulso'),
       step_code: event.step_code,
-      step_name: event.step_name || event.title || event.step_code,
       planned_date: event.planned_date,
       start_time: event.start_time || null,
       end_time: event.end_time || null,
@@ -4781,7 +4781,16 @@ export async function createLot(lot: {
       .eq('id', lot.protocol_id)
       .single() as { data: { protocol_steps: { code: string; name?: string; day_offset: number }[] } | null };
 
-    const steps = proto?.protocol_steps ?? [];
+    const rawSteps = proto?.protocol_steps ?? [];
+    const steps =
+      rawSteps.length > 0
+        ? rawSteps
+        : [
+            { code: 'D0', name: 'D0 - Início do Protocolo', day_offset: 0 },
+            { code: 'D9', name: 'D9 - Retirada de Implante', day_offset: 9 },
+            { code: 'IA', name: 'IA - Inseminação Artificial', day_offset: 11 },
+            { code: 'DG', name: 'DG - Diagnóstico de Gestação', day_offset: 44 },
+          ];
     const addDays = (n: number) => addDaysToDateString(lot.start_date, n);
 
     const iaStep = steps.find((s) => s.code === 'IA');
@@ -4823,19 +4832,22 @@ export async function createLot(lot: {
       return null;
     }
 
-    // Auto-generate management events
+    // Auto-generate management events (usando coluna real 'title' da tabela management_events)
     for (const step of steps) {
-      await supabase.from('management_events').insert({
+      const { error: evErr } = await supabase.from('management_events').insert({
         organization_id: orgId,
         farm_id: prop?.farm_id,
         lot_id: inserted.id,
         step_code: step.code,
-        step_name: step.name ?? step.code,
+        title: step.name ?? step.code,
         planned_date: addDays(step.day_offset),
         responsible_name: lot.responsible_name,
         status: 'pendente',
         event_type: 'lote',
       });
+      if (evErr) {
+        console.error(`createLot: falha ao criar evento ${step.code} na agenda:`, evErr);
+      }
     }
 
     // Salva também no IndexedDB imediatamente para disponibilidade offline
@@ -5427,19 +5439,19 @@ export async function updateLotProtocol(params: {
         farm_id: currentLot.farm_id,
         lot_id: lotId,
         step_code: step.code,
-        step_name: step.name || step.code,
+        title: step.name || step.code,
         planned_date: addDaysToDateString(startDate, step.day_offset),
         responsible_name: responsible,
         status: 'pendente' as const,
         event_type: 'lote' as const,
       }));
 
-    let insertedEvents: { id: string; step_code: string; step_name?: string; planned_date: string }[] = [];
+    let insertedEvents: { id: string; step_code: string; title?: string | null; planned_date: string }[] = [];
     if (eventsToInsert.length > 0) {
       const { data: createdEvs, error: insertEvErr } = await supabase
         .from('management_events')
         .insert(eventsToInsert)
-        .select('id, step_code, step_name, planned_date');
+        .select('id, step_code, title, planned_date');
 
       if (insertEvErr) {
         console.error('updateLotProtocol error inserting management_events:', insertEvErr);
@@ -5505,7 +5517,7 @@ export async function updateLotProtocol(params: {
           farm_id: currentLot.farm_id,
           lot_id: lotId,
           step_code: ev.step_code,
-          step_name: ev.step_name || ev.step_code,
+          step_name: ev.title || ev.step_code,
           planned_date: ev.planned_date,
           responsible_name: responsible,
           status: 'pendente',

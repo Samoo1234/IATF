@@ -321,4 +321,43 @@ Caso seja necessário reverter a Fase 0 **no staging**:
 
 ---
 
-*Fim da Fase 0 (com adendo e correção E2E em 23/12/2026). Nenhuma Fase 1 foi iniciada.*
+## 10. Reteste de Manejo Coletivo, Agenda e Badge Stale da Fase 0 (`2026-12-23`)
+
+- **Ambientes:** somente branch `staging` + Supabase `jqdfurmccmshsilwldnh` + Preview Vercel `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`. **Produção (`skjllqqdhtbrwspwxgqe`) e `main` intocadas.**
+- **Baseline já confirmada pelo Muse no reteste:** DG individual corrigido — cancelar sem escolha não altera; `Vazia` explícito salva; `Prenha` explícito salva com parto `25/10/2027`; botões `"Marcar Todas Prenhas"` / `"Marcar Todas Vazias"` removidos.
+
+### 10.1 Causas Raiz e Correções Aplicadas
+
+| Defeito / Bloqueio | Causa Raiz | Correção Aplicada |
+|---|---|---|
+| **1a. Agenda vazia (`0` manejos em dez/2026–fev/2027 para `STG-LOTE-TESTE`)** | `src/lib/db.ts` enviava a coluna inexistente **`step_name`** nos `INSERT`/`SELECT` de `management_events` (`createStandaloneManagementEvent`, `createLot`, `updateLotProtocol`, `createResyncLot`), quando a tabela real possui `title` e `event_type`. Cada `INSERT` falhava silenciosamente (`PGRST204`), deixando `STG-LOTE-TESTE` com `event_count = 0`. | - `src/lib/db.ts`: substituído `step_name` por `title` + `event_type` em todos os `INSERT`/`SELECT` de `management_events`, com log de erro em `createLot` e fallback seguro de etapas padrão (`D0`/`D9`/`IA`/`DG`, offsets `0/9/11/44`) caso o protocolo não tenha `protocol_steps`.<br>- `getManagementEvents`: lê `e.step_name \|\| e.title \|\| e.step_code \|\| ''`.<br>- Staging DB (`jqdfurmccmshsilwldnh`): backfill dos 4 eventos reais de `STG-LOTE-TESTE` (`D0`, `D9`, `IA`, `DG`). |
+| **1b. Card `STG-LOTE-TESTE` em `/lots` sem acesso direto a Manejo Coletivo / DG** | O card de lote em `src/app/lots/page.tsx` redirecionava os chips `D0/D9/IA/DG` para `/agenda` e não possuía botões visíveis de `Manejo Coletivo` nem `Registrar DG`. | - `src/app/lots/page.tsx`: criado `handleOpenLotBatchStep(lotId, step)`; chips `D0/D9/IA/DG` abrem diretamente o modal de **Manejo Coletivo** na respectiva etapa (cabeçalho `"Manejo Atual:"` segue abrindo `/agenda`); adicionada barra de ações no rodapé do card com **`Abrir Lote`**, **`Manejo Coletivo`** e **`Registrar DG`**. |
+| **2. Badge do cabeçalho de `STG-001` ficou `"Vazia"` enquanto lista/timeline estavam `"Prenha"` sem reload** | Em `src/app/animals/page.tsx`, o `onSuccess` de `AnimalManagementModal` chamava `selectAnimal(selectedAnimal)` com o objeto **`selectedAnimal` stale** (não buscava `getAnimalById`), enquanto `fetchAnimals(..., true)` atualizava apenas a lista `animals`. Além disso, `AnimalManagementModal.tsx` chamava `onSuccess(); onClose();` sem `await`. | - `src/app/animals/page.tsx`: no `onSuccess`, busca `freshAnimal = await getAnimalById(selectedAnimal.id)` em paralelo com `fetchAnimals(..., true)`, e atualiza `setSelectedAnimal(updated)` + `await selectAnimal(updated)`.<br>- `src/components/AnimalManagementModal.tsx`: `onSuccess` tipado como `() => void \| Promise<void>` com `await` antes de `onClose()`. |
+
+### 10.2 Arquivos Alterados
+- `src/lib/db.ts`
+- `src/app/lots/page.tsx`
+- `src/app/animals/page.tsx`
+- `src/components/AnimalManagementModal.tsx`
+- `iatf-fase0-contencao-baseline-relatorio.md`
+
+### 10.3 Evidências de Banco no Staging (`jqdfurmccmshsilwldnh`) — `STG-LOTE-TESTE` (`f647b1be-32bf-4db5-a50e-94a151aaad2f`)
+- **Antes:** `event_count = 0` (`management_events` vazio).
+- **Depois (backfill real dos 4 eventos do lote):**
+  - `D0` (`aa6286dc-7931-4cb5-8083-2c81c1ddd3ea`): `planned_date = 2026-12-23`, `execution_date = 2026-12-23`, `animals_worked_count = 2`, `status = 'concluido'`, `event_type = 'lote'`.
+  - `D9` (`d87324e5-8899-4f53-967d-ed04d632e31d`): `planned_date = 2027-01-01`, `execution_date = 2026-12-23`, `animals_worked_count = 2`, `status = 'concluido'`, `event_type = 'lote'`.
+  - `IA` (`7ddf55ce-be18-4ca0-b7cd-1f115539172f`): `planned_date = 2027-01-03`, `execution_date = null`, `animals_worked_count = 0`, `status = 'pendente'`, `event_type = 'lote'`.
+  - `DG` (`63b3cd50-42b4-4d95-957b-9ca2b8981fd3`): `planned_date = 2027-02-05`, `execution_date = null`, `animals_worked_count = 0`, `status = 'pendente'`, `event_type = 'lote'`.
+- **Estado das matrizes conferido (consistente):**
+  - `STG-001`: `reproductive_status = 'prenha'`, `pregnancy_status = 'prenha'`, `expected_parturition_date = '2027-10-25'`, `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `ia = null`, `dg = '2027-02-05'`.
+  - `STG-002`: `reproductive_status = 'em_protocolo'`, `pregnancy_status = 'pendente'`, `d0 = '2026-12-23'`, `d9 = '2026-12-23'`, `ia = null`, `dg = null`.
+  - `STG-003`: `reproductive_status = 'vazia'`, `pregnancy_status = 'pendente'`, `d0/d9/ia/dg = null`.
+
+### 10.4 Verificações e Veredito
+- `npx tsc --noEmit` + `npx eslint src/lib/db.ts src/app/lots/page.tsx src/app/animals/page.tsx src/components/AnimalManagementModal.tsx`: **`PASS`** (exit code `0`, 0 erros e 0 warnings).
+- **Pendente (`NOT EXECUTED` nesta sessão):** reteste visual final no Preview Vercel autenticado após deploy deste commit (card `/lots` → Manejo Coletivo / Registrar DG, Agenda dez/2026–fev/2027, 0 selecionados em D0/D9/IA/DG, subconjunto 2 de 3, D9 e badge DG de `STG-001` sem reload).
+- **Veredito atualizado da Fase 0:** **`PARCIAL`** *(aguardando reteste manual do Muse/Samoel no Preview Vercel atualizado; nenhuma Fase 1 iniciada).*
+
+---
+
+*Fim da Fase 0 (com adendo, correção E2E e reteste de manejo coletivo em 23/12/2026). Nenhuma Fase 1 foi iniciada.*

@@ -437,6 +437,15 @@ export default function LotsPage() {
     setBatchModalOpen(true);
   };
 
+  const handleOpenLotBatchStep = async (
+    lotId: string,
+    stepCode: 'D0' | 'D7' | 'D8' | 'D9' | 'IA' | 'DG' = 'D9'
+  ) => {
+    await handleSelectLot(lotId);
+    setBatchModalStep(stepCode);
+    setBatchModalOpen(true);
+  };
+
   // Quick Animal Form
   const [quickAnimal, setQuickAnimal] = useState({
     tag_number: '',
@@ -1629,7 +1638,10 @@ export default function LotsPage() {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    router.push(`/agenda?date=${step.date}&lot=${encodeURIComponent(lot.code)}`);
+                                    const validSteps = ['D0', 'D7', 'D8', 'D9', 'IA', 'DG'] as const;
+                                    const upper = step.code.toUpperCase();
+                                    const targetStep = validSteps.find((s) => s === upper) || 'D9';
+                                    void handleOpenLotBatchStep(lot.id, targetStep);
                                   }}
                                   className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-extrabold transition-all duration-300 touch-manipulation cursor-pointer ${
                                     isCurrentToday
@@ -1638,7 +1650,7 @@ export default function LotsPage() {
                                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 hover:bg-emerald-500/30'
                                       : 'bg-slate-800 text-slate-400 border border-slate-700/80 hover:border-slate-600'
                                   }`}
-                                  title={`Ver etapa ${step.code} (${step.formattedDate}) na Agenda`}
+                                  title={`Abrir Manejo Coletivo (${step.code}) deste lote`}
                                 >
                                   {isCompleted ? (
                                     <Check className="w-3.5 h-3.5 stroke-3" />
@@ -1718,6 +1730,43 @@ export default function LotsPage() {
                     />
                   </div>
                 )}
+
+                {/* Ações rápidas do card: Abrir Lote, Manejo Coletivo e DG explícito */}
+                <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSelectLot(lot.id);
+                    }}
+                    className="flex-1 min-w-24 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Abrir Lote
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const validSteps = ['D0', 'D7', 'D8', 'D9', 'IA', 'DG'] as const;
+                      const currentUpper = (progress.steps.find((s) => s.status !== 'completed')?.code || 'D9').toUpperCase();
+                      const targetStep = validSteps.find((s) => s === currentUpper) || 'D9';
+                      void handleOpenLotBatchStep(lot.id, targetStep);
+                    }}
+                    className="flex-1 min-w-28 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Manejo Coletivo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleOpenLotBatchStep(lot.id, 'DG');
+                    }}
+                    className="flex-1 min-w-24 px-2.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Registrar DG
+                  </button>
+                </div>
               </div>
             );
           })}
