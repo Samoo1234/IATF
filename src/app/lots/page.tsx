@@ -214,6 +214,7 @@ export default function LotsPage() {
   const router = useRouter();
   const { activeFarmId, activeFarm } = useActiveFarm();
   const { seasons, activeSeasonId, activeSeason } = useActiveSeason();
+  const [seasonFilterMode, setSeasonFilterMode] = useState<'active' | 'history'>('active');
   const [lots, setLots] = useState<LotStat[]>([]);
   const [managementEvents, setManagementEvents] = useState<ManagementEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -952,16 +953,29 @@ export default function LotsPage() {
   }, [animalSearch, showAddModal, selectedLotId, addMode, loadAvailableAnimals]);
 
   const toggleSelectAnimal = (id: string) => {
+    const target = availableAnimals.find((a) => a.id === id) as (Animal & { active_lot_code?: string | null; active_cycle_state?: string | null }) | undefined;
+    if (target?.active_lot_code) {
+      showToast(`Matriz ${target.tag_number} já no Lote "${target.active_lot_code}" — ${target.active_cycle_state || 'ativo'}.`, 'error');
+      return;
+    }
+    if ((target?.reproductive_status || '').toLowerCase() === 'prenha') {
+      showToast(`Matriz ${target?.tag_number || ''} está prenha e não pode iniciar novo protocolo.`, 'error');
+      return;
+    }
     setSelectedAnimalIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
   const toggleSelectAllAvailable = () => {
-    if (selectedAnimalIds.length === availableAnimals.length) {
+    const eligible = availableAnimals.filter((a) => {
+      const ext = a as Animal & { active_lot_code?: string | null };
+      return !ext.active_lot_code && (a.reproductive_status || '').toLowerCase() !== 'prenha';
+    });
+    if (selectedAnimalIds.length === eligible.length && eligible.length > 0) {
       setSelectedAnimalIds([]);
     } else {
-      setSelectedAnimalIds(availableAnimals.map((a) => a.id));
+      setSelectedAnimalIds(eligible.map((a) => a.id));
     }
   };
 
@@ -973,14 +987,25 @@ export default function LotsPage() {
     setSubmittingAdd(false);
 
     if (res.success) {
-      setAddModalError(null);
-      showToast(`${selectedAnimalIds.length} matriz(es) vinculada(s) ao lote com sucesso!`);
-      setShowAddModal(false);
+      const inserted = res.inserted_count ?? res.count;
+      const conflicts = (res.items || []).filter((it) => it.status === 'conflict' || it.status === 'ineligible');
+      if (res.partial && conflicts.length > 0) {
+        const detail = conflicts.map((c) => `${c.tag_number || c.animal_id}: ${c.reason}`).join(' | ');
+        setAddModalError(`Inclusão parcial: ${inserted} inserida(s), ${conflicts.length} recusada(s). ${detail}`);
+        showToast(`${inserted} inserida(s) e ${conflicts.length} recusada(s) por conflito/inelegibilidade.`, 'error');
+      } else {
+        setAddModalError(null);
+        showToast(`${inserted} matriz(es) vinculada(s) ao lote com sucesso!`);
+        setShowAddModal(false);
+      }
       setSelectedAnimalIds([]);
-      // Reload lot animals and metrics
-      await Promise.all([handleSelectLot(selectedLotId), loadLots()]);
+      await Promise.all([handleSelectLot(selectedLotId), loadLots(true)]);
     } else {
-      const errMsg = res.error || 'Erro ao vincular matrizes.';
+      const conflicts = (res.items || []).filter((it) => it.status === 'conflict' || it.status === 'ineligible' || it.status === 'already_in_lot');
+      const errMsg =
+        conflicts.length > 0
+          ? conflicts.map((c) => `${c.tag_number || c.animal_id}: ${c.reason}`).join(' | ')
+          : res.error || 'Erro ao vincular matrizes.';
       setAddModalError(errMsg);
       showToast(errMsg, 'error');
     }
@@ -1096,6 +1121,10 @@ export default function LotsPage() {
       .filter((l) => {
         // Isolamento estrito por fazenda
         if (activeFarmId && l.farm_id && l.farm_id !== activeFarmId) return false;
+        // Separação entre Estação Ativa e Histórico
+        if (seasonFilterMode === 'active' && activeSeasonId && l.season_id && l.season_id !== activeSeasonId) {
+          return false;
+        }
         return (
           l.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
           (l.property_name ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -1103,7 +1132,7 @@ export default function LotsPage() {
         );
       })
       .sort((a, b) => compareLotCodes(a.code, b.code, sortOrder));
-  }, [lots, activeFarmId, searchTerm, sortOrder]);
+  }, [lots, activeFarmId, activeSeasonId, seasonFilterMode, searchTerm, sortOrder]);
 
   const selectedLot = lots.find((l) => l.id === selectedLotId);
 
@@ -1189,11 +1218,15 @@ export default function LotsPage() {
         return;
       }
 
-      showToast(
-        `Lote "${resyncLotCode}" criado com sucesso! ${resyncSelectedAnimalIds.length} matrizes vazias iniciaram a 2ª IATF. As ${pregnantAnimalsInSelectedLot.length} prenhas permanecem 100% blindadas no lote ${selectedLot.code}.`
-      );
+      if (res.error) {
+        showToast(`Lote "${resyncLotCode}" criado parcialmente: ${res.count ?? 0} incluída(s). ${res.error}`, 'error');
+      } else {
+        showToast(
+          `Lote "${resyncLotCode}" criado com sucesso! ${res.count ?? resyncSelectedAnimalIds.length} matrizes vazias iniciaram a 2ª IATF. As ${pregnantAnimalsInSelectedLot.length} prenhas permanecem 100% blindadas no lote ${selectedLot.code}.`
+        );
+      }
       setShowResyncModal(false);
-      await loadLots();
+      await loadLots(true);
       await handleSelectLot(res.lotId);
     } catch (err) {
       console.error('Erro ao executar ressincronização:', err);
@@ -1347,8 +1380,32 @@ export default function LotsPage() {
             Gestão de Lotes de IATF
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            {loading ? 'Carregando...' : `${filteredLots.length} lotes da ${activeFarm?.name || 'fazenda ativa'} na estação ${activeSeason?.name || 'ativa'}`}
+            {loading ? 'Carregando...' : `${filteredLots.length} lotes da ${activeFarm?.name || 'fazenda ativa'} ${seasonFilterMode === 'active' ? `na estação ${activeSeason?.name || 'ativa'}` : '(todas as estações / histórico)'}`}
           </p>
+          <div className="flex items-center gap-1.5 mt-2">
+            <button
+              type="button"
+              onClick={() => setSeasonFilterMode('active')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                seasonFilterMode === 'active'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+              }`}
+            >
+              Estação Ativa ({activeSeason?.name || 'Vigente'})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSeasonFilterMode('history')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                seasonFilterMode === 'history'
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+              }`}
+            >
+              Histórico / Todas as Estações
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-3">
@@ -2700,34 +2757,55 @@ export default function LotsPage() {
                     </div>
                   ) : (
                     availableAnimals.map((animal) => {
+                      const ext = animal as Animal & {
+                        active_lot_code?: string | null;
+                        active_cycle_state?: string | null;
+                      };
+                      const isConflict = Boolean(ext.active_lot_code);
+                      const isPregnant = (animal.reproductive_status || '').toLowerCase() === 'prenha';
+                      const isBlocked = isConflict || isPregnant;
                       const isSelected = selectedAnimalIds.includes(animal.id);
                       return (
                         <div
                           key={animal.id}
                           onClick={() => toggleSelectAnimal(animal.id)}
-                          className={`flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors ${
-                            isSelected
-                              ? 'bg-emerald-950/40 border border-emerald-500/30'
-                              : 'hover:bg-slate-800/50'
+                          className={`flex items-center justify-between p-3 rounded-lg transition-colors ${
+                            isBlocked
+                              ? 'opacity-70 bg-rose-950/20 border border-rose-500/20 cursor-not-allowed'
+                              : isSelected
+                              ? 'bg-emerald-950/40 border border-emerald-500/30 cursor-pointer'
+                              : 'hover:bg-slate-800/50 cursor-pointer'
                           }`}
                         >
                           <div className="flex items-center space-x-3">
                             <div
                               className={`w-5 h-5 rounded-md flex items-center justify-center border transition-colors ${
-                                isSelected
+                                isBlocked
+                                  ? 'border-rose-500/40 bg-rose-950/40 text-rose-400'
+                                  : isSelected
                                   ? 'bg-emerald-500 border-emerald-500 text-slate-950 font-bold'
                                   : 'border-slate-700 bg-slate-900'
                               }`}
                             >
-                              {isSelected && <Check className="w-3.5 h-3.5 stroke-3" />}
+                              {isBlocked ? <X className="w-3 h-3" /> : isSelected ? <Check className="w-3.5 h-3.5 stroke-3" /> : null}
                             </div>
 
                             <div>
-                              <div className="flex items-center space-x-2">
+                              <div className="flex items-center flex-wrap gap-1.5">
                                 <span className="font-bold text-sm text-white">Brinco {animal.tag_number}</span>
                                 {animal.rfid_number && (
                                   <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-mono">
                                     RFID: {animal.rfid_number}
+                                  </span>
+                                )}
+                                {isConflict && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">
+                                    Já no Lote {ext.active_lot_code} — {ext.active_cycle_state || 'ativo'}
+                                  </span>
+                                )}
+                                {!isConflict && isPregnant && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                                    Prenha — bloqueada para novo protocolo
                                   </span>
                                 )}
                               </div>

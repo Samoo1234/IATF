@@ -742,11 +742,39 @@ export async function updateAnimalDG(
   return true;
 }
 
+function escapeIlikePattern(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+export interface AddAnimalsBatchItemResult {
+  animal_id: string;
+  tag_number?: string;
+  lot_animal_id?: string;
+  status: 'inserted' | 'already_in_lot' | 'conflict' | 'ineligible';
+  conflict_lot_id?: string;
+  conflict_lot_code?: string;
+  conflict_lot_status?: string;
+  conflict_cycle_state?: string;
+  reason?: string;
+}
+
+export interface AddAnimalsBatchResult {
+  success: boolean;
+  partial?: boolean;
+  count: number;
+  inserted_count?: number;
+  already_in_lot_count?: number;
+  conflict_count?: number;
+  ineligible_count?: number;
+  items?: AddAnimalsBatchItemResult[];
+  error?: string;
+}
+
 export async function addAnimalsToLot(
   lotId: string,
   animalIds: string[]
-): Promise<{ success: boolean; count: number; error?: string }> {
-  if (!animalIds.length) return { success: true, count: 0 };
+): Promise<AddAnimalsBatchResult> {
+  if (!animalIds.length) return { success: false, count: 0, error: 'Nenhuma matriz selecionada.' };
 
   const isOffline = isSystemOffline();
   if (isOffline) {
@@ -815,27 +843,47 @@ export async function addAnimalsToLot(
   }
 
   const supabase = createClient();
-  const records = animalIds.map((animalId) => ({
-    lot_id: lotId,
-    animal_id: animalId,
-    pregnancy_status: 'pendente',
-  }));
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_add_animals_to_lot', {
+    p_lot_id: lotId,
+    p_animal_ids: animalIds,
+  });
 
-  const { data, error } = await supabase
-    .from('iatf_lot_animals')
-    .upsert(records, { onConflict: 'lot_id,animal_id', ignoreDuplicates: true })
-    .select();
-
-  if (error) {
-    console.error('addAnimalsToLot error:', error);
-    return { success: false, count: 0, error: error.message };
+  if (rpcErr) {
+    console.error('addAnimalsToLot RPC error:', rpcErr);
+    return { success: false, count: 0, error: rpcErr.message };
   }
+
+  const parsed = (rpcRes || {}) as {
+    success?: boolean;
+    partial?: boolean;
+    inserted_count?: number;
+    already_in_lot_count?: number;
+    conflict_count?: number;
+    ineligible_count?: number;
+    items?: AddAnimalsBatchItemResult[];
+    error?: string;
+  };
+
+  const inserted = Number(parsed.inserted_count ?? 0);
+  const conflicts = (parsed.items || []).filter((it) => it.status === 'conflict' || it.status === 'ineligible');
+  const firstReason = parsed.error || conflicts[0]?.reason;
 
   invalidateCache('lot_animals');
   invalidateCache('lots');
   invalidateCache('animals');
   invalidateCache('metrics');
-  return { success: true, count: data?.length ?? records.length };
+
+  return {
+    success: Boolean(parsed.success),
+    partial: Boolean(parsed.partial),
+    count: inserted,
+    inserted_count: inserted,
+    already_in_lot_count: Number(parsed.already_in_lot_count ?? 0),
+    conflict_count: Number(parsed.conflict_count ?? 0),
+    ineligible_count: Number(parsed.ineligible_count ?? 0),
+    items: parsed.items || [],
+    error: !parsed.success ? (firstReason || 'Nenhuma matriz pôde ser vinculada ao lote.') : undefined,
+  };
 }
 
 export async function removeAnimalFromLot(lotAnimalId: string): Promise<boolean> {
@@ -867,13 +915,18 @@ export async function removeAnimalFromLot(lotAnimalId: string): Promise<boolean>
   }
 
   const supabase = createClient();
-  const { error } = await supabase
-    .from('iatf_lot_animals')
-    .delete()
-    .eq('id', lotAnimalId);
+  const { data: rpcRes, error } = await supabase.rpc('fn_remove_animal_from_lot', {
+    p_lot_animal_id: lotAnimalId,
+  });
 
   if (error) {
-    console.error('removeAnimalFromLot error:', error);
+    console.error('removeAnimalFromLot RPC error:', error);
+    return false;
+  }
+
+  const parsed = (rpcRes || {}) as { success?: boolean; error?: string };
+  if (!parsed.success) {
+    console.warn('removeAnimalFromLot blocked:', parsed.error);
     return false;
   }
 
@@ -969,7 +1022,7 @@ export async function getAvailableAnimalsForLot(lotId: string, search?: string, 
   }
 
   if (search && search.trim()) {
-    query = query.ilike('tag_number', `%${search.trim()}%`);
+    query = query.ilike('tag_number', `%${escapeIlikePattern(search.trim())}%`);
   }
 
   const { data, error } = await query.order('tag_number').limit(100);
@@ -979,7 +1032,37 @@ export async function getAvailableAnimalsForLot(lotId: string, search?: string, 
   }
 
   const available = (data ?? []).filter((a) => !existingIds.has(a.id));
-  return available as unknown as Animal[];
+  if (available.length === 0) return [];
+
+  // Enriquecer com ciclo ativo em outro lote para mostrar badge de conflito e bloquear seleção incompatível
+  const animalIds = available.map((a) => a.id as string);
+  const { data: activeCycles } = await supabase
+    .from('iatf_lot_animals')
+    .select('animal_id, cycle_state, iatf_lots!inner(code, status)')
+    .in('animal_id', animalIds)
+    .eq('is_active_cycle', true);
+
+  const conflictMap = new Map<string, { lot_code: string; cycle_state: string; lot_status: string }>();
+  (activeCycles || []).forEach((c: { animal_id: string; cycle_state: string; iatf_lots: unknown }) => {
+    const lotObj = Array.isArray(c.iatf_lots)
+      ? (c.iatf_lots[0] as { code?: string; status?: string } | undefined)
+      : (c.iatf_lots as { code?: string; status?: string } | null);
+    conflictMap.set(c.animal_id, {
+      lot_code: lotObj?.code || 'outro lote',
+      cycle_state: c.cycle_state || 'ativo',
+      lot_status: lotObj?.status || '',
+    });
+  });
+
+  return available.map((a) => {
+    const conflict = conflictMap.get(a.id as string);
+    return {
+      ...a,
+      active_lot_code: conflict?.lot_code || null,
+      active_cycle_state: conflict?.cycle_state || null,
+      active_lot_status: conflict?.lot_status || null,
+    };
+  }) as unknown as Animal[];
 }
 
 export function getNextSuggestedLotCode(existingLots: LotStat[]): string {
@@ -1153,118 +1236,46 @@ export async function createAndAddAnimalToLot(
     return { success: false, error: 'Fazenda do lote não identificada.' };
   }
 
-  // 2. Verificar se o animal com este brinco já existe nesta fazenda/organização
-  let existingQuery = supabase
-    .from('animals')
-    .select('id, farm_id, tag_number')
-    .eq('organization_id', targetOrgId)
-    .ilike('tag_number', cleanTag);
+  // Modo online: usa RPC transacional fn_create_and_add_animal_to_lot (normalização de brinco + ciclo ativo único)
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_create_and_add_animal_to_lot', {
+    p_lot_id: lotId,
+    p_tag_number: cleanTag,
+    p_property_id: targetPropertyId || null,
+    p_rfid_number: animal.rfid_number ? animal.rfid_number.trim() : null,
+    p_breed_id: animal.breed_id || null,
+    p_category_id: animal.category_id || null,
+    p_birth_date: animal.birth_date || null,
+    p_notes: cleanNotes,
+  });
 
-  if (targetFarmId) {
-    existingQuery = existingQuery.eq('farm_id', targetFarmId);
+  if (rpcErr) {
+    console.error('createAndAddAnimalToLot RPC error:', rpcErr);
+    return { success: false, error: rpcErr.message || 'Erro ao cadastrar/vincular matriz.' };
   }
 
-  const { data: existingRows, error: searchErr } = await existingQuery.limit(1);
-  if (searchErr) {
-    console.warn('createAndAddAnimalToLot search warning:', searchErr.message);
-  }
+  const parsed = (rpcRes || {}) as {
+    success?: boolean;
+    already_existed?: boolean;
+    animal_id?: string;
+    normalized_tag?: string;
+    error?: string | null;
+  };
 
-  let animalId = existingRows?.[0]?.id;
-
-  // 3. Se o animal já existe nesta fazenda, informar que já está cadastrado
-  if (animalId) {
-    const { data: alreadyInLot } = await supabase
-      .from('iatf_lot_animals')
-      .select('id')
-      .eq('lot_id', lotId)
-      .eq('animal_id', animalId)
-      .maybeSingle();
-
-    if (alreadyInLot) {
-      return {
-        success: false,
-        error: `A matriz com brinco "${cleanTag}" já está cadastrada e vinculada a este lote.`,
-      };
-    }
-
-    // Se já existe no rebanho nesta fazenda, vincula diretamente ao lote sem travar o operador
-    const linkRes = await addAnimalsToLot(lotId, [animalId]);
-    if (!linkRes.success) {
-      return { success: false, error: linkRes.error || 'Erro ao vincular matriz existente ao lote.' };
-    }
-
-    if (cleanNotes) {
-      await supabase
-        .from('iatf_lot_animals')
-        .update({ notes: cleanNotes, updated_at: new Date().toISOString() })
-        .eq('lot_id', lotId)
-        .eq('animal_id', animalId);
-    }
-
+  if (!parsed.success || !parsed.animal_id) {
     return {
-      success: true,
-      alreadyExisted: true,
-      animalId,
+      success: false,
+      alreadyExisted: Boolean(parsed.already_existed),
+      animalId: parsed.animal_id,
+      error: parsed.error || `Não foi possível adicionar a matriz "${cleanTag}" ao lote.`,
     };
   }
 
-  // 4. Se o animal não existe ainda, cadastrar na tabela 'animals'
-  if (!animalId) {
-    const { data: newAnimal, error: createErr } = await supabase
-      .from('animals')
-      .insert({
-        organization_id: targetOrgId,
-        farm_id: targetFarmId,
-        property_id: targetPropertyId,
-        tag_number: cleanTag,
-        rfid_number: animal.rfid_number ? animal.rfid_number.trim() : null,
-        breed_id: animal.breed_id || null,
-        category_id: animal.category_id || null,
-        reproductive_status: animal.reproductive_status || 'vazia',
-        birth_date: animal.birth_date || null,
-        sex: 'F',
-        status: 'active',
-      })
-      .select('id')
-      .maybeSingle();
-
-    if (createErr) {
-      if (createErr.code === '23505' || createErr.message?.includes('unique constraint') || createErr.message?.includes('duplicate key')) {
-        return {
-          success: false,
-          error: `Já existe uma matriz cadastrada com o brinco "${cleanTag}" nesta fazenda.`,
-        };
-      }
-      console.error('createAndAddAnimalToLot insert error:', createErr.message, createErr.details, createErr.hint, createErr.code);
-      return { success: false, error: createErr.message || 'Erro ao cadastrar matriz.' };
-    }
-    animalId = newAnimal?.id;
-  }
-
-  if (!animalId) {
-    return { success: false, error: 'Não foi possível obter ou criar o registro da matriz.' };
-  }
-
-  // 5. Vincular ao lote em iatf_lot_animals
-  const { error: linkErr } = await supabase
-    .from('iatf_lot_animals')
-    .upsert(
-      { lot_id: lotId, animal_id: animalId, pregnancy_status: 'pendente', notes: cleanNotes },
-      { onConflict: 'lot_id,animal_id' }
-    );
-
-  if (linkErr) {
-    console.error('createAndAddAnimalToLot link error:', linkErr.message, linkErr.details);
-    return { success: false, error: linkErr.message };
-  }
-
-  // Também grava no offlineDb para que esteja imediatamente acessível se o operador ficar offline
   offlineDb.animals.put({
-    id: animalId,
+    id: parsed.animal_id,
     farm_id: targetFarmId,
-    ear_tag: cleanTag,
-    tag_number: cleanTag,
-    name: cleanTag,
+    ear_tag: parsed.normalized_tag || cleanTag,
+    tag_number: parsed.normalized_tag || cleanTag,
+    name: parsed.normalized_tag || cleanTag,
     status: 'active',
     reproductive_status: animal.reproductive_status || 'vazia',
     category: animal.category_id || undefined,
@@ -1278,7 +1289,11 @@ export async function createAndAddAnimalToLot(
   invalidateCache('lots');
   invalidateCache('animals');
   invalidateCache('metrics');
-  return { success: true, alreadyExisted: false, animalId };
+  return {
+    success: true,
+    alreadyExisted: Boolean(parsed.already_existed),
+    animalId: parsed.animal_id,
+  };
 }
 
 // ============================================================
@@ -2619,7 +2634,7 @@ export async function getAnimalsPaginated(params: {
   }
 
   if (qStr) {
-    queryBuilder = queryBuilder.ilike('tag_number', `%${qStr}%`);
+    queryBuilder = queryBuilder.ilike('tag_number', `%${escapeIlikePattern(qStr)}%`);
   }
 
   const from = (page - 1) * pageSize;
@@ -4940,36 +4955,57 @@ export async function createResyncLot(params: {
 
     const cleanCode = params.code.trim();
 
-    // Evita duplicação acidental de lote de ressincronização com mesmo código na mesma fazenda/estação
     if (!isSystemOffline()) {
-      const orgId = await getCurrentOrgId();
-      if (orgId) {
-        const supabase = createClient();
-        const { data: prop } = await supabase
-          .from('properties')
-          .select('farm_id')
-          .eq('id', params.property_id)
-          .maybeSingle();
+      const supabase = createClient();
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_create_resync_lot', {
+        p_parent_lot_id: params.parentLotId,
+        p_code: cleanCode,
+        p_property_id: params.property_id,
+        p_protocol_id: params.protocol_id,
+        p_start_date: params.start_date,
+        p_responsible_name: params.responsible_name,
+        p_season_id: params.season_id || null,
+        p_notes: params.notes || null,
+        p_animal_ids: params.animalIds,
+      });
 
-        if (prop?.farm_id) {
-          let dupQuery = supabase
-            .from('iatf_lots')
-            .select('id, code')
-            .eq('organization_id', orgId)
-            .eq('farm_id', prop.farm_id)
-            .ilike('code', cleanCode);
-          if (params.season_id) {
-            dupQuery = dupQuery.eq('season_id', params.season_id);
-          }
-          const { data: existingDup } = await dupQuery.limit(1).maybeSingle();
-          if (existingDup) {
-            return {
-              success: false,
-              error: `Já existe um lote cadastrado com o código "${existingDup.code}" nesta fazenda. Evite duplicar a ressincronização.`,
-            };
-          }
-        }
+      if (rpcErr) {
+        console.error('createResyncLot RPC error:', rpcErr);
+        return { success: false, error: rpcErr.message };
       }
+
+      const parsed = (rpcRes || {}) as {
+        success?: boolean;
+        partial?: boolean;
+        lot_id?: string;
+        inserted_count?: number;
+        conflict_count?: number;
+        ineligible_count?: number;
+        items?: AddAnimalsBatchItemResult[];
+        error?: string;
+      };
+
+      invalidateCache('lots');
+      invalidateCache('lot_animals');
+      invalidateCache('events');
+      invalidateCache('animals');
+      invalidateCache('metrics');
+
+      if (!parsed.success || !parsed.lot_id) {
+        return {
+          success: false,
+          error: parsed.error || 'Nenhuma matriz elegível para criar o lote de ressincronização.',
+        };
+      }
+
+      return {
+        success: true,
+        lotId: parsed.lot_id,
+        count: Number(parsed.inserted_count ?? 0),
+        error: parsed.partial
+          ? `${parsed.conflict_count ?? 0} conflito(s) / ${parsed.ineligible_count ?? 0} inelegível(is) não incluídos.`
+          : undefined,
+      };
     }
 
     const lotId = await createLot({
