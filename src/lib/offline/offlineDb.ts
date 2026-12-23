@@ -162,6 +162,12 @@ export interface OfflineSemenBatch {
 
 export interface SyncQueueItem {
   id?: number;
+  event_id: string;
+  user_id?: string;
+  device_id?: string;
+  operation_type?: string;
+  depends_on_event_id?: string | null;
+  expected_updated_at?: string | null;
   action: 'insert' | 'update' | 'delete' | 'custom_rpc';
   table: string;
   record_id?: string;
@@ -169,9 +175,54 @@ export interface SyncQueueItem {
   organization_id?: string;
   payload: Record<string, unknown>;
   created_at: string;
-  status: 'pending' | 'processing' | 'failed' | 'synced';
+  status: 'pending' | 'processing' | 'failed' | 'conflict' | 'synced';
   retry_count: number;
   last_error?: string;
+}
+
+export interface OfflineGeneticStockOption {
+  balance_id: string;
+  organization_id: string;
+  farm_id: string;
+  batch_id: string;
+  batch_number: string;
+  rack_code?: string | null;
+  material_id: string;
+  material_type: string;
+  sire_id?: string | null;
+  bull_name?: string | null;
+  bull_code?: string | null;
+  breed_name?: string | null;
+  sexing?: string;
+  package_type?: string;
+  cryopreservation?: string;
+  tank_id: string;
+  tank_number: string;
+  tank_name: string;
+  canister_id: string;
+  canister_position: number;
+  canister_nickname?: string | null;
+  owner_client_id?: string | null;
+  owner_client_name?: string | null;
+  quantity_physical: number;
+  quantity_reserved: number;
+  quantity_in_transit: number;
+  quantity_free: number;
+  updated_at?: string;
+}
+
+export interface SyncConflictItem {
+  id?: number;
+  event_id: string;
+  queue_item_id?: number;
+  entity_table: string;
+  record_id?: string;
+  operation_type: string;
+  reason: string;
+  server_snapshot: Record<string, unknown>;
+  client_payload: Record<string, unknown>;
+  created_at: string;
+  resolved: boolean;
 }
 
 export interface AuditLogItem {
@@ -249,8 +300,10 @@ export class IATFOfflineDatabase extends Dexie {
   genetic_tanks!: Table<OfflineGeneticTank, string>;
   genetic_canisters!: Table<OfflineGeneticCanister, string>;
   genetic_batches!: Table<OfflineGeneticBatch, string>;
+  genetic_stock_available!: Table<OfflineGeneticStockOption, string>;
   animal_managements!: Table<OfflineManagementRecord, string>;
   sync_queue!: Table<SyncQueueItem, number>;
+  sync_conflicts!: Table<SyncConflictItem, number>;
   audit_log!: Table<AuditLogItem, number>;
   breeds!: Table<OfflineBreed, string>;
   categories!: Table<OfflineCategory, string>;
@@ -348,6 +401,30 @@ export class IATFOfflineDatabase extends Dexie {
       genetic_batches: 'id, farm_id, canister_id, bull_name, current_doses',
       animal_managements: 'id, lot_id, animal_id, farm_id, step_code, date, organization_id',
       sync_queue: '++id, status, table, action, farm_id, created_at',
+      audit_log: '++id, timestamp, action, table',
+      breeds: 'id, organization_id, name',
+      categories: 'id, organization_id, name',
+      properties: 'id, farm_id, organization_id, name',
+      management_events: 'id, lot_id, farm_id, planned_date, status, organization_id',
+      veterinarians: 'id, organization_id, name, is_default',
+    });
+
+    this.version(6).stores({
+      farms: 'id, organization_id, name',
+      seasons: 'id, farm_id, status, organization_id',
+      lots: 'id, farm_id, season_id, code, status, organization_id',
+      animals: 'id, farm_id, ear_tag, tag_number, status, category, organization_id',
+      lot_animals: 'id, lot_id, animal_id, farm_id',
+      protocols: 'id, organization_id, name',
+      bulls: 'id, farm_id, name, code, organization_id',
+      semen_batches: 'id, organization_id, bull_id, batch_number',
+      genetic_tanks: 'id, farm_id, status',
+      genetic_canisters: 'id, tank_id, number',
+      genetic_batches: 'id, farm_id, canister_id, bull_name, current_doses',
+      genetic_stock_available: 'balance_id, organization_id, farm_id, batch_id, sire_id, tank_id, canister_id, owner_client_id',
+      animal_managements: 'id, lot_id, animal_id, farm_id, step_code, date, organization_id',
+      sync_queue: '++id, event_id, status, table, action, operation_type, record_id, farm_id, created_at',
+      sync_conflicts: '++id, event_id, record_id, resolved, created_at',
       audit_log: '++id, timestamp, action, table',
       breeds: 'id, organization_id, name',
       categories: 'id, organization_id, name',

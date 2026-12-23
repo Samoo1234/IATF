@@ -9,21 +9,65 @@ import {
   type OfflineLotAnimal, 
   type OfflineProtocol, 
   type OfflineBull,
-  type OfflineSemenBatch,
   type OfflineManagementRecord,
   type OfflineBreed,
   type OfflineCategory,
   type OfflineProperty,
   type OfflineVeterinarian,
-  type OfflineManagementEvent
+  type OfflineManagementEvent,
+  type OfflineGeneticStockOption,
+  type SyncConflictItem
 } from './offlineDb';
+
+export const APP_VERSION = '2026.12.23-p3';
 
 export interface SyncState {
   isOnline: boolean;
   isSyncing: boolean;
   pendingCount: number;
+  failedCount: number;
+  conflictCount: number;
   lastSyncAt: Date | null;
   lastError: string | null;
+  appVersion: string;
+}
+
+export interface CurralPrepResult {
+  ready: boolean;
+  appVersion: string;
+  routesCached: boolean;
+  farmLoaded: boolean;
+  seasonLoaded: boolean;
+  lotsCount: number;
+  animalsCount: number;
+  batchesCount: number;
+  missingItems: string[];
+}
+
+export interface QueueSnapshot {
+  pending: SyncQueueItem[];
+  processing: SyncQueueItem[];
+  failed: SyncQueueItem[];
+  conflict: SyncQueueItem[];
+  conflicts: SyncConflictItem[];
+}
+
+function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return 'server';
+  const existing = localStorage.getItem('iatf_device_id');
+  if (existing) return existing;
+  const created = `dev-${crypto.randomUUID()}`;
+  localStorage.setItem('iatf_device_id', created);
+  return created;
+}
+
+function getStoredUserId(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const direct = localStorage.getItem('iatf_current_user_id');
+  if (direct) return direct;
+  const scope = localStorage.getItem('iatf_offline_db_scope') || '';
+  const match = scope.match(/^IATF_Master_Offline_DB__([^_]+)__/);
+  return match && match[1] !== 'anon' ? match[1] : undefined;
 }
 
 type SyncListener = (state: SyncState) => void;
@@ -100,50 +144,136 @@ class SyncEngine {
 
   public subscribe(listener: SyncListener): () => void {
     this.listeners.add(listener);
-    this.getPendingCount().then((count) => {
-      listener(this.getStateWithCount(count));
-    });
+    void this.emitStateTo(listener);
 
     return () => {
       this.listeners.delete(listener);
     };
   }
 
-  private notify(pendingCount?: number): void {
-    if (pendingCount !== undefined) {
-      const state = this.getStateWithCount(pendingCount);
-      this.listeners.forEach((fn) => fn(state));
-    } else {
-      this.getPendingCount().then((count) => {
-        const state = this.getStateWithCount(count);
-        this.listeners.forEach((fn) => fn(state));
-      });
-    }
+  private async emitStateTo(listener: SyncListener): Promise<void> {
+    const counts = await this.getQueueCounts();
+    listener(this.getStateWithCounts(counts));
   }
 
-  private getStateWithCount(pendingCount: number): SyncState {
+  private notify(pendingCountOverride?: number): void {
+    void this.getQueueCounts().then((counts) => {
+      const state = this.getStateWithCounts(
+        pendingCountOverride !== undefined ? { ...counts, pending: pendingCountOverride } : counts
+      );
+      this.listeners.forEach((fn) => fn(state));
+    });
+  }
+
+  private getStateWithCounts(counts: { pending: number; failed: number; conflict: number }): SyncState {
     return {
       isOnline: !this.isOffline(),
       isSyncing: this.isSyncing,
-      pendingCount,
+      pendingCount: counts.pending,
+      failedCount: counts.failed,
+      conflictCount: counts.conflict,
       lastSyncAt: this.lastSyncAt,
       lastError: this.lastError,
+      appVersion: APP_VERSION,
     };
   }
 
-  public async getPendingCount(): Promise<number> {
+  public async getQueueCounts(): Promise<{ pending: number; failed: number; conflict: number }> {
     try {
-      return await offlineDb.sync_queue
-        .where('status')
-        .equals('pending')
-        .count();
+      const [pending, failed, conflict] = await Promise.all([
+        offlineDb.sync_queue.where('status').equals('pending').count(),
+        offlineDb.sync_queue.where('status').equals('failed').count(),
+        offlineDb.sync_queue.where('status').equals('conflict').count(),
+      ]);
+      return { pending, failed, conflict };
     } catch {
-      return 0;
+      return { pending: 0, failed: 0, conflict: 0 };
+    }
+  }
+
+  public async getPendingCount(): Promise<number> {
+    const counts = await this.getQueueCounts();
+    return counts.pending + counts.failed + counts.conflict;
+  }
+
+  public async getQueueSnapshot(): Promise<QueueSnapshot> {
+    try {
+      const [all, conflicts] = await Promise.all([
+        offlineDb.sync_queue.orderBy('id').toArray(),
+        offlineDb.sync_conflicts.toArray(),
+      ]);
+      return {
+        pending: all.filter((i) => i.status === 'pending'),
+        processing: all.filter((i) => i.status === 'processing'),
+        failed: all.filter((i) => i.status === 'failed'),
+        conflict: all.filter((i) => i.status === 'conflict'),
+        conflicts: conflicts.filter((c) => !c.resolved),
+      };
+    } catch {
+      return { pending: [], processing: [], failed: [], conflict: [], conflicts: [] };
+    }
+  }
+
+  public async retryQueueItem(id: number): Promise<void> {
+    await offlineDb.sync_queue.update(id, { status: 'pending', retry_count: 0, last_error: undefined });
+    this.notify();
+    if (!this.isOffline() && !this.isSyncing) {
+      await this.syncNow();
+    }
+  }
+
+  public async discardQueueItem(id: number): Promise<void> {
+    const item = await offlineDb.sync_queue.get(id);
+    await offlineDb.sync_queue.delete(id);
+    if (item?.event_id) {
+      const matchingConflicts = await offlineDb.sync_conflicts.where('event_id').equals(item.event_id).toArray();
+      for (const c of matchingConflicts) {
+        if (c.id !== undefined) await offlineDb.sync_conflicts.update(c.id, { resolved: true });
+      }
+    }
+    this.notify();
+  }
+
+  public async resolveConflict(
+    conflictId: number,
+    resolution: 'keep_server' | 'force_client'
+  ): Promise<void> {
+    const conflict = await offlineDb.sync_conflicts.get(conflictId);
+    if (!conflict) return;
+
+    if (resolution === 'keep_server') {
+      if (conflict.queue_item_id !== undefined) {
+        await offlineDb.sync_queue.delete(conflict.queue_item_id);
+      }
+      await offlineDb.sync_conflicts.update(conflictId, { resolved: true });
+      this.notify();
+      await this.syncDownAllData();
+      return;
+    }
+
+    // force_client: re-enfileira com novo event_id e expected_updated_at atualizado do servidor
+    const serverUpdatedAt =
+      typeof conflict.server_snapshot?.updated_at === 'string'
+        ? conflict.server_snapshot.updated_at
+        : null;
+    if (conflict.queue_item_id !== undefined) {
+      await offlineDb.sync_queue.update(conflict.queue_item_id, {
+        event_id: crypto.randomUUID(),
+        expected_updated_at: serverUpdatedAt,
+        status: 'pending',
+        retry_count: 0,
+        last_error: undefined,
+      });
+    }
+    await offlineDb.sync_conflicts.update(conflictId, { resolved: true });
+    this.notify();
+    if (!this.isOffline() && !this.isSyncing) {
+      await this.syncNow();
     }
   }
 
   /**
-   * Enfileira uma mutação para envio posterior ou imediato
+   * Enfileira uma mutação idempotente com event_id, usuário, org, device, dependência e versão
    */
   public async enqueueMutation(
     action: 'insert' | 'update' | 'delete' | 'custom_rpc',
@@ -151,9 +281,16 @@ class SyncEngine {
     recordId?: string,
     farmId?: string,
     payload: Record<string, unknown> = {},
-    organizationId?: string
+    organizationId?: string,
+    meta?: {
+      eventId?: string;
+      operationType?: string;
+      dependsOnEventId?: string | null;
+      expectedUpdatedAt?: string | null;
+      userId?: string;
+    }
   ): Promise<number | undefined> {
-    const finalOrgId = organizationId || 
+    const finalOrgId = organizationId ||
       (typeof payload.organization_id === 'string' ? payload.organization_id : undefined) ||
       (typeof window !== 'undefined' ? localStorage.getItem('iatf_current_org_id') || undefined : undefined);
 
@@ -162,7 +299,15 @@ class SyncEngine {
       payload.organization_id = finalOrgId;
     }
 
+    const eventId = meta?.eventId || (typeof payload.event_id === 'string' && payload.event_id ? payload.event_id : crypto.randomUUID());
+
     const item: SyncQueueItem = {
+      event_id: eventId,
+      user_id: meta?.userId || getStoredUserId(),
+      device_id: getOrCreateDeviceId(),
+      operation_type: meta?.operationType,
+      depends_on_event_id: meta?.dependsOnEventId || null,
+      expected_updated_at: meta?.expectedUpdatedAt || null,
       action,
       table,
       record_id: recordId,
@@ -176,37 +321,35 @@ class SyncEngine {
 
     const id = await offlineDb.sync_queue.add(item);
 
-    // Registra na caixa-preta de auditoria local
     await offlineDb.audit_log.add({
       timestamp: new Date().toISOString(),
-      action: `${action}:${table}`,
+      action: `${meta?.operationType || action}:${table}`,
       table,
-      description: `Ação offline registrada para o registro ${recordId || 'novo'}`,
+      description: `Evento offline ${eventId} registrado para ${recordId || 'novo'}`,
       payload,
     });
 
     this.notify();
 
-    // Se estiver online, tenta enviar imediatamente
     if (!this.isOffline() && !this.isSyncing) {
-      this.syncNow();
+      void this.syncNow();
     }
 
     return id;
   }
 
   /**
-   * Executa a sincronização de todas as alterações pendentes da fila (FIFO)
+   * Executa sincronização idempotente respeitando dependências causais e bloqueando ultrapassagem
    */
-  public async syncNow(): Promise<{ synced: number; failed: number }> {
+  public async syncNow(): Promise<{ synced: number; failed: number; conflicts: number }> {
     if (this.isSyncing || this.isOffline()) {
-      return { synced: 0, failed: 0 };
+      return { synced: 0, failed: 0, conflicts: 0 };
     }
 
     if (typeof window !== 'undefined' && !navigator.onLine) {
       this.isOnline = false;
       this.notify();
-      return { synced: 0, failed: 0 };
+      return { synced: 0, failed: 0, conflicts: 0 };
     }
 
     this.isSyncing = true;
@@ -215,9 +358,10 @@ class SyncEngine {
 
     let synced = 0;
     let failed = 0;
+    let conflicts = 0;
 
     try {
-      // Recupera itens que ficaram presos em 'processing' por fechamento abrupto da aba
+      // Recupera itens presos em 'processing' mantendo exatamente o mesmo event_id
       const stuckItems = await offlineDb.sync_queue.where('status').equals('processing').toArray();
       for (const stuck of stuckItems) {
         if (stuck.id !== undefined) {
@@ -225,73 +369,142 @@ class SyncEngine {
         }
       }
 
-      const pendingItems = await offlineDb.sync_queue
-        .where('status')
-        .equals('pending')
-        .sortBy('id');
+      const allQueue = await offlineDb.sync_queue.orderBy('id').toArray();
+      const pendingItems = allQueue.filter((i) => i.status === 'pending');
 
       if (pendingItems.length === 0) {
         this.isSyncing = false;
         this.lastSyncAt = new Date();
         this.notify(0);
-        return { synced: 0, failed: 0 };
+        return { synced: 0, failed: 0, conflicts: 0 };
       }
 
       const supabase = createClient();
       const currentOrgId = typeof window !== 'undefined' ? localStorage.getItem('iatf_current_org_id') : null;
       const TABLES_WITHOUT_ORG_ID = new Set(['iatf_lot_animals', 'protocol_steps']);
 
-      for (const item of pendingItems) {
-        try {
-          // Atualiza status para processing
-          await offlineDb.sync_queue.update(item.id!, { status: 'processing' });
+      // Rastrear eventos/registros bloqueados nesta passada para impedir item posterior de ultrapassar
+      const blockedEventIds = new Set<string>(
+        allQueue.filter((i) => i.status === 'failed' || i.status === 'conflict').map((i) => i.event_id)
+      );
+      const blockedRecordKeys = new Set<string>(
+        allQueue
+          .filter((i) => (i.status === 'failed' || i.status === 'conflict') && i.record_id)
+          .map((i) => `${i.table}:${i.record_id}`)
+      );
+      const pendingEventIds = new Set<string>(pendingItems.map((i) => i.event_id));
 
+      for (const item of pendingItems) {
+        const recordKey = item.record_id ? `${item.table}:${item.record_id}` : null;
+        if (
+          (item.depends_on_event_id && (blockedEventIds.has(item.depends_on_event_id) || pendingEventIds.has(item.depends_on_event_id))) ||
+          (recordKey && blockedRecordKeys.has(recordKey))
+        ) {
+          continue;
+        }
+
+        try {
+          await offlineDb.sync_queue.update(item.id!, { status: 'processing' });
+          const orgId = item.organization_id || currentOrgId;
           const payload = { ...item.payload };
+
+          if (item.operation_type) {
+            if (!orgId) throw new Error('Organização não identificada para sincronizar evento offline.');
+            const { data: rpcRes, error } = await supabase.rpc('fn_process_offline_sync_event', {
+              p_event_id: item.event_id || crypto.randomUUID(),
+              p_organization_id: orgId,
+              p_device_id: item.device_id || getOrCreateDeviceId(),
+              p_operation_type: item.operation_type,
+              p_entity_table: item.table,
+              p_record_id: item.record_id || null,
+              p_payload: payload,
+              p_depends_on_event_id: item.depends_on_event_id || null,
+              p_expected_updated_at: item.expected_updated_at || null,
+            });
+            if (error) throw error;
+
+            const parsed = (rpcRes || {}) as {
+              status?: string;
+              error?: string;
+              response?: { reason?: string; server_snapshot?: Record<string, unknown>; client_payload?: Record<string, unknown> };
+            };
+
+            if (parsed.status === 'applied' || parsed.status === 'duplicate') {
+              await offlineDb.sync_queue.delete(item.id!);
+              pendingEventIds.delete(item.event_id);
+              synced++;
+              continue;
+            }
+
+            if (parsed.status === 'dependency_pending') {
+              await offlineDb.sync_queue.update(item.id!, { status: 'pending', last_error: parsed.error || 'Aguardando evento anterior.' });
+              continue;
+            }
+
+            if (parsed.status === 'conflict') {
+              conflicts++;
+              blockedEventIds.add(item.event_id);
+              if (recordKey) blockedRecordKeys.add(recordKey);
+              const reason = parsed.response?.reason || 'Conflito entre aparelhos detectado.';
+              this.lastError = reason;
+              await offlineDb.sync_queue.update(item.id!, { status: 'conflict', last_error: reason });
+              await offlineDb.sync_conflicts.add({
+                event_id: item.event_id,
+                queue_item_id: item.id,
+                entity_table: item.table,
+                record_id: item.record_id,
+                operation_type: item.operation_type,
+                reason,
+                server_snapshot: parsed.response?.server_snapshot || {},
+                client_payload: parsed.response?.client_payload || payload,
+                created_at: new Date().toISOString(),
+                resolved: false,
+              });
+              continue;
+            }
+
+            throw new Error(parsed.error || 'Evento rejeitado pelo servidor.');
+          }
+
           if (
             !payload.organization_id &&
             item.action !== 'custom_rpc' &&
             !TABLES_WITHOUT_ORG_ID.has(item.table) &&
-            (item.organization_id || currentOrgId)
+            orgId
           ) {
-            payload.organization_id = item.organization_id || currentOrgId;
+            payload.organization_id = orgId;
           }
 
           if (item.action === 'insert') {
-            const { error } = await supabase
-              .from(item.table)
-              .upsert(payload, { onConflict: 'id' });
-
+            const { error } = await supabase.from(item.table).upsert(payload, { onConflict: 'id' });
             if (error) throw error;
           } else if (item.action === 'update') {
             const targetId = item.record_id || (typeof payload.id === 'string' ? payload.id : undefined);
             if (!targetId) throw new Error(`Update sem record_id para ${item.table}`);
             const updatePayload = { ...payload };
             delete updatePayload.id;
-            const { error } = await supabase
-              .from(item.table)
-              .update(updatePayload)
-              .eq('id', targetId);
-
+            const { error } = await supabase.from(item.table).update(updatePayload).eq('id', targetId);
             if (error) throw error;
           } else if (item.action === 'delete') {
             if (item.record_id) {
-              const { error } = await supabase
-                .from(item.table)
-                .delete()
-                .eq('id', item.record_id);
-
+              const { error } = await supabase.from(item.table).delete().eq('id', item.record_id);
               if (error) throw error;
             }
           } else if (item.action === 'custom_rpc') {
+            if (item.table === 'fn_increment_semen_batch_used') {
+              throw new Error('RPC legada fn_increment_semen_batch_used desativada na Fase 3. Descarte ou converta para IA transacional.');
+            }
             const { error } = await supabase.rpc(item.table, payload);
             if (error) throw error;
           }
 
-          // Removido da fila após sucesso
           await offlineDb.sync_queue.delete(item.id!);
+          pendingEventIds.delete(item.event_id);
           synced++;
         } catch (err: unknown) {
           failed++;
+          blockedEventIds.add(item.event_id);
+          if (recordKey) blockedRecordKeys.add(recordKey);
           const errorMessage = err instanceof Error ? err.message : String(err);
           this.lastError = errorMessage;
           const nextRetries = (item.retry_count || 0) + 1;
@@ -307,7 +520,7 @@ class SyncEngine {
       }
 
       this.lastSyncAt = new Date();
-      this.syncDownAllData().catch(() => {});
+      void this.syncDownAllData();
     } catch (globalErr: unknown) {
       this.lastError = globalErr instanceof Error ? globalErr.message : String(globalErr);
     } finally {
@@ -315,7 +528,7 @@ class SyncEngine {
       this.notify();
     }
 
-    return { synced, failed };
+    return { synced, failed, conflicts };
   }
 
   /**
@@ -353,7 +566,7 @@ class SyncEngine {
         supabase.from('reproductive_seasons').select('*').eq('organization_id', orgId),
         supabase.from('protocols').select('*, protocol_steps(*)').eq('organization_id', orgId),
         supabase.from('bulls').select('*, breeds(id, name)').eq('organization_id', orgId),
-        supabase.from('semen_batches').select('*, bulls(name, code)').eq('organization_id', orgId),
+        supabase.from('v_genetic_inventory_available').select('*').eq('organization_id', orgId),
         supabase.from('breeds').select('*').eq('organization_id', orgId),
         supabase.from('animal_categories').select('*').eq('organization_id', orgId),
         supabase.from('animals').select('*, breeds(name), animal_categories(name), properties(name), farms(name)').eq('organization_id', orgId).eq('status', 'active'),
@@ -365,33 +578,72 @@ class SyncEngine {
         supabase.from('genetic_centers').select('*').eq('organization_id', orgId),
       ]);
 
-      if (farmsRes.data && farmsRes.data.length > 0) {
+      // Protege registros com pendência/falha/conflito na fila local contra sobrescrita ou tombstone
+      const protectedQueue = await offlineDb.sync_queue.toArray();
+      const protectedIds = (tableName: string) =>
+        new Set(
+          protectedQueue
+            .filter((q) => q.table === tableName && q.record_id && q.status !== 'synced')
+            .map((q) => q.record_id as string)
+        );
+
+      const reconcileTable = async <T extends { id: string }>(
+        tableObj: { bulkPut: (rows: T[]) => Promise<unknown>; bulkDelete: (keys: string[]) => Promise<unknown>; toArray: () => Promise<T[]> },
+        tableName: string,
+        serverRows: T[] | null | undefined,
+        serverError: unknown
+      ) => {
+        if (serverError || !serverRows) return;
+        const prot = protectedIds(tableName);
+        const serverIdSet = new Set(serverRows.map((r) => r.id));
+        const toUpsert = serverRows.filter((r) => !prot.has(r.id));
+        if (toUpsert.length > 0) {
+          await tableObj.bulkPut(toUpsert);
+        }
+        const existingLocal = await tableObj.toArray();
+        const toDelete = existingLocal
+          .map((r) => r.id)
+          .filter((id) => !serverIdSet.has(id) && !prot.has(id));
+        if (toDelete.length > 0) {
+          await tableObj.bulkDelete(toDelete);
+        }
+      };
+
+      if (farmsRes.data && !farmsRes.error) {
         await offlineDb.farms.bulkPut(farmsRes.data as OfflineFarm[]);
       }
-      if (propsRes.data && propsRes.data.length > 0) {
+      if (propsRes.data && !propsRes.error) {
         await offlineDb.properties.bulkPut(propsRes.data as OfflineProperty[]);
       }
-      if (seasonsRes.data && seasonsRes.data.length > 0) {
+      if (seasonsRes.data && !seasonsRes.error) {
         await offlineDb.seasons.bulkPut(seasonsRes.data as OfflineSeason[]);
       }
-      if (protosRes.data && protosRes.data.length > 0) {
+      if (protosRes.data && !protosRes.error) {
         await offlineDb.protocols.bulkPut(protosRes.data as OfflineProtocol[]);
       }
-      if (bullsRes.data && bullsRes.data.length > 0) {
+      if (bullsRes.data && !bullsRes.error) {
         await offlineDb.bulls.bulkPut(bullsRes.data as OfflineBull[]);
       }
-      if (semenRes.data && semenRes.data.length > 0) {
-        await offlineDb.semen_batches.bulkPut(semenRes.data as unknown as OfflineSemenBatch[]);
+      if (semenRes.data && !semenRes.error) {
+        const stockRows = semenRes.data as unknown as OfflineGeneticStockOption[];
+        const serverBalIds = new Set(stockRows.map((r) => r.balance_id));
+        if (stockRows.length > 0) {
+          await offlineDb.genetic_stock_available.bulkPut(stockRows);
+        }
+        const localBalances = await offlineDb.genetic_stock_available.toArray();
+        const staleBalances = localBalances.map((b) => b.balance_id).filter((id) => !serverBalIds.has(id));
+        if (staleBalances.length > 0) {
+          await offlineDb.genetic_stock_available.bulkDelete(staleBalances);
+        }
       }
-      if (breedsRes.data && breedsRes.data.length > 0) {
+      if (breedsRes.data && !breedsRes.error) {
         await offlineDb.breeds.bulkPut(breedsRes.data as OfflineBreed[]);
       }
-      if (catsRes.data && catsRes.data.length > 0) {
+      if (catsRes.data && !catsRes.error) {
         await offlineDb.categories.bulkPut(catsRes.data as OfflineCategory[]);
       }
-      if (animalsRes.data && animalsRes.data.length > 0) {
-        await offlineDb.animals.bulkPut(
-          animalsRes.data.map((a: Record<string, unknown>): OfflineAnimal => ({
+      const mappedAnimals = animalsRes.data
+        ? animalsRes.data.map((a: Record<string, unknown>): OfflineAnimal => ({
             id: a.id as string,
             farm_id: a.farm_id as string,
             ear_tag: ((a.tag_number || a.ear_tag) as string) || '',
@@ -408,23 +660,27 @@ class SyncEngine {
             notes: (a.notes as string) || null,
             updated_at: (a.updated_at as string) || new Date().toISOString(),
           }))
-        );
-      }
-      if (lotsRes.data && lotsRes.data.length > 0) {
-        await offlineDb.lots.bulkPut(lotsRes.data as OfflineLot[]);
-      }
-      if (lotAnimalsRes.data && lotAnimalsRes.data.length > 0) {
-        await offlineDb.lot_animals.bulkPut(lotAnimalsRes.data as unknown as OfflineLotAnimal[]);
-      }
-      if (eventsRes.data && eventsRes.data.length > 0) {
-        await offlineDb.management_events.bulkPut(eventsRes.data as OfflineManagementEvent[]);
-      }
-      if (vetsRes.data && vetsRes.data.length > 0) {
+        : null;
+      await reconcileTable(offlineDb.animals, 'animals', mappedAnimals, animalsRes.error);
+      await reconcileTable(offlineDb.lots, 'iatf_lots', lotsRes.data as OfflineLot[] | null, lotsRes.error);
+      // Tombstone em iatf_lot_animals: matriz removida no servidor some do aparelho (se não houver pendência local)
+      await reconcileTable(
+        offlineDb.lot_animals,
+        'iatf_lot_animals',
+        lotAnimalsRes.data as unknown as OfflineLotAnimal[] | null,
+        lotAnimalsRes.error
+      );
+      await reconcileTable(
+        offlineDb.management_events,
+        'management_events',
+        eventsRes.data as OfflineManagementEvent[] | null,
+        eventsRes.error
+      );
+      if (vetsRes.data && !vetsRes.error) {
         await offlineDb.veterinarians.bulkPut(vetsRes.data as OfflineVeterinarian[]);
       }
-      if (managementsRes.data && managementsRes.data.length > 0) {
-        await offlineDb.animal_managements.bulkPut(
-          managementsRes.data.map((m: Record<string, unknown>): OfflineManagementRecord => ({
+      const mappedManagements = managementsRes.data
+        ? managementsRes.data.map((m: Record<string, unknown>): OfflineManagementRecord => ({
             ...m,
             id: m.id as string,
             lot_id: (m.lot_id as string) || '',
@@ -444,8 +700,8 @@ class SyncEngine {
             created_at: (m.created_at as string) || new Date().toISOString(),
             updated_at: (m.updated_at as string) || new Date().toISOString(),
           }))
-        );
-      }
+        : null;
+      await reconcileTable(offlineDb.animal_managements, 'animal_managements', mappedManagements, managementsRes.error);
       if (centersRes.data && centersRes.data.length > 0 && typeof window !== 'undefined') {
         try {
           localStorage.setItem('iatf_offline_genetic_centers', JSON.stringify(centersRes.data));
@@ -621,7 +877,106 @@ class SyncEngine {
   }
 
   /**
-   * Grava etapa IA em modo offline com baixa imediata no estoque de sêmen
+   * Grava IA de lote offline isolada ao lot_animal_id alvo, usando fonte única e event_id idempotente
+   */
+  public async recordOfflineLotIAItem(params: {
+    lot_id: string;
+    lot_animal_id: string;
+    animal_id: string;
+    execution_date: string;
+    bull_id?: string | null;
+    genetic_material_batch_id?: string | null;
+    tank_id?: string | null;
+    canister_id?: string | null;
+    owner_client_id?: string | null;
+    inseminator_name?: string | null;
+    ecc_ia?: number | null;
+    notes?: string | null;
+    event_id?: string;
+    transit_id?: string | null;
+    reservation_id?: string | null;
+  }): Promise<{ eventId: string; stockPending: boolean }> {
+    const eventId = params.event_id || crypto.randomUUID();
+    const nowIso = new Date().toISOString();
+    let stockPending = false;
+
+    // Verifica e decrementa somente saldo livre local da fonte única; nunca promete dose inexistente
+    if (params.genetic_material_batch_id && params.tank_id && params.canister_id) {
+      const localStock = await offlineDb.genetic_stock_available
+        .filter(
+          (s) =>
+            s.batch_id === params.genetic_material_batch_id &&
+            s.tank_id === params.tank_id &&
+            s.canister_id === params.canister_id &&
+            (s.owner_client_id || null) === (params.owner_client_id || null)
+        )
+        .first();
+      if (!localStock || localStock.quantity_free < 1) {
+        stockPending = true;
+      } else {
+        await offlineDb.genetic_stock_available.update(localStock.balance_id, {
+          quantity_physical: localStock.quantity_physical - 1,
+          quantity_free: localStock.quantity_free - 1,
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    const la = await offlineDb.lot_animals.get(params.lot_animal_id);
+    if (la) {
+      const bullObj = params.bull_id ? await offlineDb.bulls.get(params.bull_id) : undefined;
+      await offlineDb.lot_animals.update(params.lot_animal_id, {
+        bull_id: params.bull_id || undefined,
+        genetic_material_batch_id: params.genetic_material_batch_id || undefined,
+        genetic_tank_id: params.tank_id || undefined,
+        genetic_canister_id: params.canister_id || undefined,
+        genetic_owner_client_id: params.owner_client_id || null,
+        ia_executed_at: params.execution_date,
+        ia_event_id: eventId,
+        ia_stock_status: stockPending ? 'pending_stock' : 'consumed',
+        inseminator_name: params.inseminator_name || undefined,
+        ecc_ia: params.ecc_ia ?? undefined,
+        bulls: bullObj ? { id: bullObj.id, name: bullObj.name } : la.bulls,
+        notes: params.notes ?? (la.notes as string | null),
+        updated_at: nowIso,
+      });
+    }
+
+    await this.enqueueMutation(
+      'custom_rpc',
+      'iatf_lot_animals',
+      params.lot_animal_id,
+      la?.farm_id,
+      {
+        lot_id: params.lot_id,
+        lot_animal_id: params.lot_animal_id,
+        animal_id: params.animal_id,
+        execution_date: params.execution_date,
+        bull_id: params.bull_id || null,
+        genetic_material_batch_id: params.genetic_material_batch_id || null,
+        tank_id: params.tank_id || null,
+        canister_id: params.canister_id || null,
+        owner_client_id: params.owner_client_id || null,
+        transit_id: params.transit_id || null,
+        reservation_id: params.reservation_id || null,
+        inseminator_name: params.inseminator_name || null,
+        ecc_ia: params.ecc_ia ?? null,
+        notes: params.notes || null,
+        event_id: eventId,
+      },
+      undefined,
+      {
+        eventId,
+        operationType: 'lot_ia_item',
+        expectedUpdatedAt: la?.updated_at || null,
+      }
+    );
+
+    return { eventId, stockPending };
+  }
+
+  /**
+   * Grava etapa IA individual em modo offline via RPC transacional (nunca usa fn_increment_semen_batch_used)
    */
   public async recordOfflineStepIA(
     managementId: string,
@@ -629,110 +984,93 @@ class SyncEngine {
       animal_id: string;
       executed_at: string;
       bull_id: string;
-      semen_batch_id: string;
+      semen_batch_id?: string;
+      genetic_material_batch_id?: string | null;
+      tank_id?: string | null;
+      canister_id?: string | null;
+      owner_client_id?: string | null;
+      event_id?: string;
       inseminator_name?: string | null;
       ecc_ia?: string | null;
       notes?: string | null;
     }
   ): Promise<void> {
-    // 1. Atualizar registro local de manejo
-    if (!managementId.startsWith('lot_virtual_')) {
-      const existing = await offlineDb.animal_managements.get(managementId);
-      if (existing) {
-        await offlineDb.animal_managements.update(managementId, {
-          step_code: 'IA',
-          date: data.executed_at,
-          ia_executed_at: data.executed_at,
-          bull_id: data.bull_id || null,
-          semen_batch_id: data.semen_batch_id || undefined,
-          inseminator_name: data.inseminator_name || null,
-          ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
-          ia_notes: data.notes || null,
-          inseminator: data.inseminator_name || existing.inseminator,
-          notes: data.notes || existing.notes,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    }
+    const eventId = data.event_id || crypto.randomUUID();
+    const nowIso = new Date().toISOString();
 
-    // 2. Dar baixa local de 1 dose do sêmen e enfileirar baixa atômica no servidor
-    if (data.semen_batch_id) {
-      await this.decrementLocalSemenBatch(data.semen_batch_id, 1);
-      await this.enqueueMutation('custom_rpc', 'fn_increment_semen_batch_used', data.semen_batch_id, undefined, {
-        p_batch_id: data.semen_batch_id,
-        p_quantity: 1,
-      });
-    }
-
-    // 3. Atualizar status da matriz localmente
-    try {
-      const animal = await offlineDb.animals.get(data.animal_id);
-      if (animal) {
-        await offlineDb.animals.update(data.animal_id, {
-          reproductive_status: 'inseminada',
-          updated_at: new Date().toISOString(),
-        });
-      }
-
-      // Atualizar lot_animals local
-      const lotAnimals = await offlineDb.lot_animals
-        .where('animal_id')
-        .equals(data.animal_id)
-        .toArray();
-
-      const bullObj = data.bull_id ? await offlineDb.bulls.get(data.bull_id) : undefined;
-      const batchObj = data.semen_batch_id ? await offlineDb.semen_batches.get(data.semen_batch_id) : undefined;
-
-      for (const la of lotAnimals) {
-        await offlineDb.lot_animals.update(la.id, {
-          bull_id: data.bull_id || null,
-          semen_batch_id: data.semen_batch_id || null,
-          inseminator_name: data.inseminator_name || null,
-          ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
-          current_step: 'IA',
-          bulls: bullObj ? { name: bullObj.name } : la.bulls,
-          semen_batches: batchObj ? { batch_number: batchObj.batch_number } : la.semen_batches,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    } catch (e) {
-      console.warn('Erro ao atualizar animal/lot_animal localmente na IA:', e);
-    }
-
-    // 4. Enfileirar mutações para sincronização
     if (managementId.startsWith('lot_virtual_')) {
       const lotAnimalId = managementId.replace('lot_virtual_', '');
-      await this.enqueueMutation('update', 'iatf_lot_animals', lotAnimalId, undefined, {
-        id: lotAnimalId,
-        bull_id: data.bull_id || null,
-        semen_batch_id: data.semen_batch_id || null,
-        inseminator_name: data.inseminator_name || null,
-        ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
-        notes: data.notes || null,
-        updated_at: new Date().toISOString(),
-      });
-    } else {
-      await this.enqueueMutation('update', 'animal_managements', managementId, undefined, {
-        id: managementId,
+      const la = await offlineDb.lot_animals.get(lotAnimalId);
+      if (la) {
+        await this.recordOfflineLotIAItem({
+          lot_id: la.lot_id,
+          lot_animal_id: lotAnimalId,
+          animal_id: data.animal_id,
+          execution_date: data.executed_at,
+          bull_id: data.bull_id || null,
+          genetic_material_batch_id: data.genetic_material_batch_id || null,
+          tank_id: data.tank_id || null,
+          canister_id: data.canister_id || null,
+          owner_client_id: data.owner_client_id || null,
+          inseminator_name: data.inseminator_name || null,
+          ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
+          notes: data.notes || null,
+          event_id: eventId,
+        });
+      }
+      return;
+    }
+
+    const existing = await offlineDb.animal_managements.get(managementId);
+    if (existing) {
+      await offlineDb.animal_managements.update(managementId, {
+        step_code: 'IA',
+        date: data.executed_at,
         ia_executed_at: data.executed_at,
         bull_id: data.bull_id || null,
-        semen_batch_id: data.semen_batch_id || null,
+        genetic_material_batch_id: data.genetic_material_batch_id || null,
+        genetic_tank_id: data.tank_id || null,
+        genetic_canister_id: data.canister_id || null,
+        genetic_owner_client_id: data.owner_client_id || null,
         inseminator_name: data.inseminator_name || null,
         ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
         ia_notes: data.notes || null,
-        updated_at: new Date().toISOString(),
+        inseminator: data.inseminator_name || existing.inseminator,
+        notes: data.notes || existing.notes,
+        updated_at: nowIso,
       });
     }
 
-    await this.enqueueMutation('update', 'animals', data.animal_id, undefined, {
-      id: data.animal_id,
-      reproductive_status: 'inseminada',
-      updated_at: new Date().toISOString(),
-    });
+    await this.enqueueMutation(
+      'custom_rpc',
+      'animal_managements',
+      managementId,
+      existing?.farm_id,
+      {
+        management_id: managementId,
+        animal_id: data.animal_id,
+        execution_date: data.executed_at,
+        bull_id: data.bull_id || null,
+        genetic_material_batch_id: data.genetic_material_batch_id || null,
+        tank_id: data.tank_id || null,
+        canister_id: data.canister_id || null,
+        owner_client_id: data.owner_client_id || null,
+        inseminator_name: data.inseminator_name || null,
+        ecc_ia: data.ecc_ia ? parseFloat(data.ecc_ia) : null,
+        notes: data.notes || null,
+        event_id: eventId,
+      },
+      undefined,
+      {
+        eventId,
+        operationType: 'individual_ia',
+        expectedUpdatedAt: existing?.updated_at || null,
+      }
+    );
   }
 
   /**
-   * Grava diagnóstico de gestação (DG) no manejo em modo offline
+   * Grava diagnóstico de gestação (DG) isolado ao manejo/vínculo alvo (nunca toca outros lotes da mesma matriz)
    */
   public async recordOfflineStepDG(
     managementId: string,
@@ -744,87 +1082,75 @@ class SyncEngine {
       notes?: string | null;
     }
   ): Promise<void> {
-    const isPregnant = data.pregnancy_status === 'prenha';
-    const repStatus = isPregnant ? 'prenha' : 'vazia';
+    const nowIso = new Date().toISOString();
 
-    // 1. Atualizar registro local
-    if (!managementId.startsWith('lot_virtual_')) {
-      const existing = await offlineDb.animal_managements.get(managementId);
-      if (existing) {
-        await offlineDb.animal_managements.update(managementId, {
-          step_code: 'DG',
-          date: data.executed_at,
-          dg_executed_at: data.executed_at,
-          pregnancy_status: data.pregnancy_status,
-          ecc_dg: data.ecc_dg ?? null,
-          dg_notes: data.notes || null,
-          status: 'concluido',
-          diagnosis_result: data.pregnancy_status === 'inconclusivo' ? 'duvidosa' : data.pregnancy_status,
-          notes: data.notes || existing.notes,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    }
-
-    // 2. Atualizar status na matriz local
-    try {
-      const animal = await offlineDb.animals.get(data.animal_id);
-      if (animal) {
-        await offlineDb.animals.update(data.animal_id, {
-          reproductive_status: repStatus,
-          updated_at: new Date().toISOString(),
-        });
-      }
-
-      const lotAnimals = await offlineDb.lot_animals
-        .where('animal_id')
-        .equals(data.animal_id)
-        .toArray();
-
-      for (const la of lotAnimals) {
-        await offlineDb.lot_animals.update(la.id, {
-          pregnancy_status: data.pregnancy_status,
-          ecc_dg: data.ecc_dg || null,
-          current_step: 'DG',
-          is_pregnant: isPregnant,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    } catch (e) {
-      console.warn('Erro ao atualizar animal localmente no DG:', e);
-    }
-
-    // 3. Enfileirar mutações
     if (managementId.startsWith('lot_virtual_')) {
       const lotAnimalId = managementId.replace('lot_virtual_', '');
-      await this.enqueueMutation('update', 'iatf_lot_animals', lotAnimalId, undefined, {
-        id: lotAnimalId,
-        pregnancy_status: data.pregnancy_status,
-        ecc_dg: data.ecc_dg ?? null,
-        notes: data.notes || null,
-        updated_at: new Date().toISOString(),
-      });
-    } else {
-      await this.enqueueMutation('update', 'animal_managements', managementId, undefined, {
-        id: managementId,
+      await this.recordOfflineLotAnimalDG(
+        lotAnimalId,
+        data.pregnancy_status === 'prenha' ? 'prenha' : 'vazia',
+        data.ecc_dg ?? undefined,
+        data.notes ?? null
+      );
+      return;
+    }
+
+    const existing = await offlineDb.animal_managements.get(managementId);
+    const expectedUpdatedAt = existing?.updated_at || null;
+    if (existing) {
+      await offlineDb.animal_managements.update(managementId, {
+        step_code: 'DG',
+        date: data.executed_at,
         dg_executed_at: data.executed_at,
         pregnancy_status: data.pregnancy_status,
         ecc_dg: data.ecc_dg ?? null,
         dg_notes: data.notes || null,
         status: 'concluido',
-        updated_at: new Date().toISOString(),
+        diagnosis_result: data.pregnancy_status === 'inconclusivo' ? 'duvidosa' : data.pregnancy_status,
+        notes: data.notes || existing.notes,
+        updated_at: nowIso,
       });
+
+      // Atualiza apenas o vínculo do MESMO lote (nunca outros lotes da matriz)
+      if (existing.lot_id) {
+        const sameLot = await offlineDb.lot_animals
+          .where('lot_id')
+          .equals(existing.lot_id)
+          .and((la) => la.animal_id === data.animal_id)
+          .first();
+        if (sameLot) {
+          await offlineDb.lot_animals.update(sameLot.id, {
+            pregnancy_status: data.pregnancy_status,
+            ecc_dg: data.ecc_dg ?? null,
+            current_step: 'DG',
+            is_pregnant: data.pregnancy_status === 'prenha',
+            updated_at: nowIso,
+          });
+        }
+      }
     }
 
-    await this.enqueueMutation('update', 'animals', data.animal_id, undefined, {
-      id: data.animal_id,
-      reproductive_status: repStatus,
-      updated_at: new Date().toISOString(),
-    });
+    await this.enqueueMutation(
+      'custom_rpc',
+      'animal_managements',
+      managementId,
+      existing?.farm_id,
+      {
+        executed_at: data.executed_at,
+        pregnancy_status: data.pregnancy_status,
+        ecc_dg: data.ecc_dg ?? null,
+        notes: data.notes || null,
+      },
+      undefined,
+      {
+        operationType: 'management_dg',
+        expectedUpdatedAt,
+      }
+    );
   }
 
   /**
-   * Atualiza DG diretamente no vínculo de lot_animals
+   * Atualiza DG diretamente no vínculo de iatf_lot_animals alvo com controle de versão otimista
    */
   public async recordOfflineLotAnimalDG(
     lotAnimalId: string,
@@ -832,11 +1158,14 @@ class SyncEngine {
     eccDg?: number,
     notes?: string | null
   ): Promise<void> {
+    const existing = await offlineDb.lot_animals.get(lotAnimalId);
+    const expectedUpdatedAt = existing?.updated_at || null;
+    const mappedStatus = pregnancyStatus === 'prenha' ? 'prenha' : 'vazia';
     try {
       await offlineDb.lot_animals.update(lotAnimalId, {
-        pregnancy_status: pregnancyStatus,
+        pregnancy_status: mappedStatus,
         ecc_dg: eccDg !== undefined ? eccDg : null,
-        is_pregnant: pregnancyStatus === 'prenha',
+        is_pregnant: mappedStatus === 'prenha',
         ...(notes !== undefined ? { notes } : {}),
         updated_at: new Date().toISOString(),
       });
@@ -844,16 +1173,22 @@ class SyncEngine {
       console.warn('Erro ao atualizar lot_animal offline:', e);
     }
 
-    const updatePayload: Record<string, unknown> = {
-      id: lotAnimalId,
-      pregnancy_status: pregnancyStatus,
-      updated_at: new Date().toISOString(),
-    };
-    if (eccDg !== undefined) updatePayload.ecc_dg = eccDg;
-    if (notes !== undefined && notes !== null) updatePayload.notes = notes;
-    if (pregnancyStatus !== 'prenha') updatePayload.expected_parturition_date = null;
-
-    await this.enqueueMutation('update', 'iatf_lot_animals', lotAnimalId, undefined, updatePayload);
+    await this.enqueueMutation(
+      'custom_rpc',
+      'iatf_lot_animals',
+      lotAnimalId,
+      existing?.farm_id,
+      {
+        pregnancy_status: mappedStatus,
+        ecc_dg: eccDg ?? null,
+        notes: notes ?? null,
+      },
+      undefined,
+      {
+        operationType: 'lot_animal_dg',
+        expectedUpdatedAt,
+      }
+    );
   }
 
   /**
@@ -1050,8 +1385,9 @@ class SyncEngine {
     seasonId?: string,
     lotIds?: string[],
     onProgress?: (progress: { step: string; percent: number }) => void
-  ): Promise<{ animalsCount: number; lotsCount: number; batchesCount: number }> {
+  ): Promise<CurralPrepResult> {
     const supabase = createClient();
+    const missingItems: string[] = [];
     const updateProgress = (step: string, percent: number) => {
       if (onProgress) onProgress({ step, percent });
     };
@@ -1060,27 +1396,32 @@ class SyncEngine {
 
     // 1. Fazenda e Estações
     updateProgress('Baixando dados da propriedade e estações...', 15);
-    const { data: farmData } = await supabase
+    const { data: farmData, error: farmErr } = await supabase
       .from('farms')
       .select('*')
       .eq('id', farmId)
       .single();
 
+    const farmLoaded = Boolean(farmData && !farmErr);
     if (farmData) {
       await offlineDb.farms.put(farmData as OfflineFarm);
       if (farmData.organization_id && typeof window !== 'undefined') {
         localStorage.setItem('iatf_current_org_id', farmData.organization_id);
       }
+    } else {
+      missingItems.push('Dados da fazenda');
     }
 
     const orgId = farmData?.organization_id;
 
     let seasonsQuery = supabase.from('reproductive_seasons').select('*');
     if (orgId) seasonsQuery = seasonsQuery.eq('organization_id', orgId);
-    const { data: seasonsData } = await seasonsQuery;
-
-    if (seasonsData && seasonsData.length > 0) {
+    const { data: seasonsData, error: seasonsErr } = await seasonsQuery;
+    const seasonLoaded = Boolean(!seasonsErr && seasonsData && seasonsData.length > 0);
+    if (seasonLoaded) {
       await offlineDb.seasons.bulkPut(seasonsData as OfflineSeason[]);
+    } else {
+      missingItems.push('Estação reprodutiva ativa');
     }
 
     // 1b. Raças, Categorias e Retiros/Propriedades da Fazenda
@@ -1098,15 +1439,9 @@ class SyncEngine {
         supabase.from('properties').select('*').eq('farm_id', farmId),
       ]);
 
-      if (breedsRes.data && breedsRes.data.length > 0) {
-        await offlineDb.breeds.bulkPut(breedsRes.data as OfflineBreed[]);
-      }
-      if (catsRes.data && catsRes.data.length > 0) {
-        await offlineDb.categories.bulkPut(catsRes.data as OfflineCategory[]);
-      }
-      if (propsRes.data && propsRes.data.length > 0) {
-        await offlineDb.properties.bulkPut(propsRes.data as OfflineProperty[]);
-      }
+      if (breedsRes.data && breedsRes.data.length > 0) await offlineDb.breeds.bulkPut(breedsRes.data as OfflineBreed[]);
+      if (catsRes.data && catsRes.data.length > 0) await offlineDb.categories.bulkPut(catsRes.data as OfflineCategory[]);
+      if (propsRes.data && propsRes.data.length > 0) await offlineDb.properties.bulkPut(propsRes.data as OfflineProperty[]);
     } catch (e) {
       console.warn('Aviso ao sincronizar raças/categorias para o curral:', e);
     }
@@ -1119,19 +1454,27 @@ class SyncEngine {
     } else if (seasonId && seasonId !== 'all') {
       lotQuery = lotQuery.eq('season_id', seasonId);
     }
-    const { data: lotsData } = await lotQuery;
+    const { data: lotsData, error: lotsErr } = await lotQuery;
     const downloadedLots = (lotsData as OfflineLot[]) || [];
-    if (downloadedLots.length > 0) {
+    if (lotsErr) {
+      missingItems.push('Lotes IATF');
+    } else if (downloadedLots.length > 0) {
       await offlineDb.lots.bulkPut(downloadedLots);
     }
 
-    // 3. Vínculos de Animais nos Lotes (tabela correta: iatf_lot_animals)
+    // 3. Vínculos de Animais nos Lotes (com tombstone para lotes baixados)
     updateProgress('Baixando matrizes e fichas zootécnicas...', 50);
     const targetLotIds = downloadedLots.map((l) => l.id);
     let downloadedLotAnimalsCount = 0;
+    const protectedQueue = await offlineDb.sync_queue.toArray();
+    const protectedLotAnimalIds = new Set(
+      protectedQueue
+        .filter((q) => q.table === 'iatf_lot_animals' && q.record_id && q.status !== 'synced')
+        .map((q) => q.record_id as string)
+    );
 
     if (targetLotIds.length > 0) {
-      const { data: lotAnimalsData } = await supabase
+      const { data: lotAnimalsData, error: laErr } = await supabase
         .from('iatf_lot_animals')
         .select(`
           *,
@@ -1141,25 +1484,27 @@ class SyncEngine {
         `)
         .in('lot_id', targetLotIds);
 
-      if (lotAnimalsData && lotAnimalsData.length > 0) {
+      if (laErr) {
+        missingItems.push('Vínculos de matrizes nos lotes');
+      } else if (lotAnimalsData) {
         downloadedLotAnimalsCount = lotAnimalsData.length;
-        await offlineDb.lot_animals.bulkPut(lotAnimalsData as unknown as OfflineLotAnimal[]);
+        const serverIds = new Set(lotAnimalsData.map((r) => r.id as string));
+        const toPut = lotAnimalsData.filter((r) => !protectedLotAnimalIds.has(r.id as string));
+        if (toPut.length > 0) {
+          await offlineDb.lot_animals.bulkPut(toPut as unknown as OfflineLotAnimal[]);
+        }
+        const existingLocal = await offlineDb.lot_animals.where('lot_id').anyOf(targetLotIds).toArray();
+        const toDelete = existingLocal.map((r) => r.id).filter((id) => !serverIds.has(id) && !protectedLotAnimalIds.has(id));
+        if (toDelete.length > 0) {
+          await offlineDb.lot_animals.bulkDelete(toDelete);
+        }
 
-        // Busca detalhes individuais dos animais em blocos de 200 e normaliza ear_tag
         const animalIds = Array.from(new Set(lotAnimalsData.map((la) => la.animal_id)));
         for (let i = 0; i < animalIds.length; i += 200) {
           const chunk = animalIds.slice(i, i + 200);
-          const { data: animalsData } = await supabase
-            .from('animals')
-            .select('*')
-            .in('id', chunk);
-
+          const { data: animalsData } = await supabase.from('animals').select('*').in('id', chunk);
           if (animalsData && animalsData.length > 0) {
-            const mappedAnimals = animalsData.map((a) => ({
-              ...a,
-              ear_tag: a.tag_number,
-            }));
-            await offlineDb.animals.bulkPut(mappedAnimals as OfflineAnimal[]);
+            await offlineDb.animals.bulkPut(animalsData.map((a) => ({ ...a, ear_tag: a.tag_number })) as OfflineAnimal[]);
           }
         }
       }
@@ -1167,41 +1512,42 @@ class SyncEngine {
 
     // 4. Protocolos Reprodutivos
     updateProgress('Baixando protocolos hormonais...', 70);
-    const { data: protocolsData } = await supabase
-      .from('protocols')
-      .select('*, protocol_steps(*)');
-
+    const { data: protocolsData } = await supabase.from('protocols').select('*, protocol_steps(*)');
     if (protocolsData && protocolsData.length > 0) {
       await offlineDb.protocols.bulkPut(protocolsData as OfflineProtocol[]);
+    } else {
+      missingItems.push('Protocolos hormonais');
     }
 
-    // 5. Touros e Partidas de Sêmen
-    updateProgress('Baixando reprodutores e estoque de sêmen...', 85);
-    const { data: bullsData } = await supabase
-      .from('bulls')
-      .select('*, breeds(id, name)');
-
+    // 5. Touros e Estoque Genético da Fonte Única (v_genetic_inventory_available)
+    updateProgress('Baixando reprodutores e estoque genético único...', 85);
+    const { data: bullsData } = await supabase.from('bulls').select('*, breeds(id, name)');
     if (bullsData && bullsData.length > 0) {
       await offlineDb.bulls.bulkPut(bullsData as OfflineBull[]);
     }
 
-    const { data: semenBatchesData } = await supabase
-      .from('semen_batches')
-      .select('*, bulls(name, code)');
-
-    const downloadedBatches = semenBatchesData || [];
-    if (downloadedBatches.length > 0) {
-      await offlineDb.semen_batches.bulkPut(downloadedBatches as unknown as OfflineSemenBatch[]);
+    let stockQuery = supabase.from('v_genetic_inventory_available').select('*').eq('material_type', 'SEMEN');
+    if (orgId) stockQuery = stockQuery.eq('organization_id', orgId);
+    const { data: stockData, error: stockErr } = await stockQuery;
+    const downloadedBatches = (stockData as unknown as OfflineGeneticStockOption[]) || [];
+    if (stockErr) {
+      missingItems.push('Estoque genético da fonte única');
+    } else {
+      const serverBalIds = new Set(downloadedBatches.map((b) => b.balance_id));
+      if (downloadedBatches.length > 0) {
+        await offlineDb.genetic_stock_available.bulkPut(downloadedBatches);
+      }
+      const localBal = await offlineDb.genetic_stock_available.toArray();
+      const stale = localBal.map((b) => b.balance_id).filter((id) => !serverBalIds.has(id));
+      if (stale.length > 0) {
+        await offlineDb.genetic_stock_available.bulkDelete(stale);
+      }
     }
 
-    // 6. Manejos Individuais / de Lote (animal_managements)
+    // 6. Manejos
     updateProgress('Baixando histórico de manejos reprodutivos...', 92);
     try {
-      const { data: managementsData } = await supabase
-        .from('animal_managements')
-        .select('*')
-        .eq('farm_id', farmId);
-
+      const { data: managementsData } = await supabase.from('animal_managements').select('*').eq('farm_id', farmId);
       if (managementsData && managementsData.length > 0) {
         await offlineDb.animal_managements.bulkPut(
           managementsData.map((m: Record<string, unknown>): OfflineManagementRecord => ({
@@ -1210,13 +1556,7 @@ class SyncEngine {
             lot_id: (m.lot_id as string) || '',
             animal_id: m.animal_id as string,
             farm_id: (m.farm_id as string) || farmId,
-            step_code: (m.dg_executed_at
-              ? 'DG'
-              : m.ia_executed_at
-              ? 'IA'
-              : m.d9_executed_at
-              ? 'D9'
-              : 'D0') as 'D0' | 'D7' | 'D8' | 'D9' | 'IA' | 'DG',
+            step_code: (m.dg_executed_at ? 'DG' : m.ia_executed_at ? 'IA' : m.d9_executed_at ? 'D9' : 'D0') as 'D0' | 'D7' | 'D8' | 'D9' | 'IA' | 'DG',
             date: ((m.dg_executed_at || m.ia_executed_at || m.d9_executed_at || m.d0_executed_at || m.start_date) as string) || new Date().toISOString().split('T')[0],
             inseminator: (m.inseminator_name || m.d9_responsible || m.d0_responsible) as string | undefined,
             semen_batch_id: m.semen_batch_id as string | undefined,
@@ -1230,34 +1570,131 @@ class SyncEngine {
       console.warn('Aviso ao baixar manejos reprodutivos para o curral:', e);
     }
 
-    updateProgress('Base local 100% pronta para o campo!', 100);
+    // 7. Verifica rotas pré-cacheadas pelo Service Worker
+    let routesCached = false;
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const requiredRoutes = ['/', '/lots', '/animals', '/agenda', '/estoque-semen'];
+      const results = await Promise.all(requiredRoutes.map((r) => caches.match(r)));
+      routesCached = results.every(Boolean);
+    }
+    if (!routesCached) {
+      missingItems.push('Cache completo de rotas offline (PWA)');
+    }
+    if (downloadedLots.length === 0) {
+      missingItems.push('Nenhum lote selecionado/disponível');
+    }
+    if (downloadedBatches.length === 0) {
+      missingItems.push('Sem partidas disponíveis no estoque genético');
+    }
+
+    const ready = missingItems.length === 0;
+    updateProgress(ready ? 'Base local pronta para o curral!' : 'Preparo parcial concluído — verifique pendências.', 100);
 
     return {
-      animalsCount: downloadedLotAnimalsCount,
+      ready,
+      appVersion: APP_VERSION,
+      routesCached,
+      farmLoaded,
+      seasonLoaded,
       lotsCount: downloadedLots.length,
+      animalsCount: downloadedLotAnimalsCount,
       batchesCount: downloadedBatches.length,
+      missingItems,
     };
   }
 
   /**
-   * Exporta a caixa-preta de auditoria local em formato JSON
+   * Exporta a caixa-preta de auditoria local em formato JSON (com versão e org)
    */
   public async exportBlackboxBackup(): Promise<string> {
     const logs = await offlineDb.audit_log.toArray();
     const queue = await offlineDb.sync_queue.toArray();
+    const conflicts = await offlineDb.sync_conflicts.toArray();
     const managements = await offlineDb.animal_managements.toArray();
+    const orgId = typeof window !== 'undefined' ? localStorage.getItem('iatf_current_org_id') : null;
 
     const backup = {
+      schemaVersion: 2,
+      appVersion: APP_VERSION,
+      organizationId: orgId,
+      userId: getStoredUserId() || null,
+      deviceId: getOrCreateDeviceId(),
       exportedAt: new Date().toISOString(),
       managementsCount: managements.length,
       pendingQueueCount: queue.length,
+      conflictsCount: conflicts.length,
       auditLogsCount: logs.length,
       managements,
       pendingQueue: queue,
+      conflicts,
       auditLogs: logs,
     };
 
     return JSON.stringify(backup, null, 2);
+  }
+
+  /**
+   * Restaura backup local validando organização e deduplicando por event_id
+   */
+  public async importBlackboxBackup(
+    jsonString: string
+  ): Promise<{ success: boolean; restoredQueue: number; skippedDuplicates: number; error?: string }> {
+    try {
+      const parsed = JSON.parse(jsonString) as {
+        organizationId?: string | null;
+        pendingQueue?: SyncQueueItem[];
+        managements?: OfflineManagementRecord[];
+      };
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.pendingQueue)) {
+        return { success: false, restoredQueue: 0, skippedDuplicates: 0, error: 'Arquivo de backup inválido ou incompleto.' };
+      }
+
+      const currentOrgId = typeof window !== 'undefined' ? localStorage.getItem('iatf_current_org_id') : null;
+      if (parsed.organizationId && currentOrgId && parsed.organizationId !== currentOrgId) {
+        return {
+          success: false,
+          restoredQueue: 0,
+          skippedDuplicates: 0,
+          error: 'Backup pertence a outra organização. Restauração bloqueada por segurança.',
+        };
+      }
+
+      const existingQueue = await offlineDb.sync_queue.toArray();
+      const existingEventIds = new Set(existingQueue.map((q) => q.event_id).filter(Boolean));
+      let restoredQueue = 0;
+      let skippedDuplicates = 0;
+
+      for (const item of parsed.pendingQueue) {
+        const eventId = item.event_id || crypto.randomUUID();
+        if (existingEventIds.has(eventId)) {
+          skippedDuplicates++;
+          continue;
+        }
+        const clone: SyncQueueItem = {
+          ...item,
+          id: undefined,
+          event_id: eventId,
+          status: item.status === 'processing' ? 'pending' : (item.status || 'pending'),
+        };
+        await offlineDb.sync_queue.add(clone);
+        existingEventIds.add(eventId);
+        restoredQueue++;
+      }
+
+      if (Array.isArray(parsed.managements) && parsed.managements.length > 0) {
+        await offlineDb.animal_managements.bulkPut(parsed.managements);
+      }
+
+      this.notify();
+      return { success: true, restoredQueue, skippedDuplicates };
+    } catch (err) {
+      return {
+        success: false,
+        restoredQueue: 0,
+        skippedDuplicates: 0,
+        error: err instanceof Error ? err.message : 'Falha ao ler JSON do backup.',
+      };
+    }
   }
 }
 

@@ -1,7 +1,12 @@
-const CACHE_NAME = 'iatf-pwa-v5';
+const SW_VERSION = '2026.12.23-p3';
+const CACHE_NAME = 'iatf-pwa-v6';
 
 const STATIC_PRECACHE = [
   '/',
+  '/lots',
+  '/animals',
+  '/agenda',
+  '/estoque-semen',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -13,11 +18,20 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return Promise.allSettled(
-        STATIC_PRECACHE.map((url) => cache.add(url).catch((err) => console.warn(`[SW] Precache falhou para ${url}:`, err)))
+        STATIC_PRECACHE.map((url) => cache.add(url).catch((err) => console.warn(`[SW ${SW_VERSION}] Precache falhou para ${url}:`, err)))
       );
     })
   );
-  self.skipWaiting();
+  // Fase 3: não executa skipWaiting automático para não misturar versão velha e nova em operação crítica.
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+  if (event.data && event.data.type === 'GET_SW_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ version: SW_VERSION, cacheName: CACHE_NAME });
+  }
 });
 
 self.addEventListener('activate', (event) => {

@@ -1,17 +1,18 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { 
-  DownloadCloud, 
-  X, 
-  CheckCircle2, 
-  Building2, 
-  Calendar, 
+import {
+  DownloadCloud,
+  X,
+  CheckCircle2,
+  Building2,
+  Calendar,
   Sparkles,
   ShieldCheck,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle
 } from 'lucide-react';
-import { syncEngine } from '@/lib/offline/syncEngine';
+import { syncEngine, APP_VERSION, type CurralPrepResult } from '@/lib/offline/syncEngine';
 import { useActiveFarm } from '@/context/FarmContext';
 import { useActiveSeason } from '@/context/SeasonContext';
 import { getLots, type LotStat } from '@/lib/db';
@@ -30,15 +31,10 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
   const [downloadAll, setDownloadAll] = useState(true);
   const [isLoadingLots, setIsLoadingLots] = useState(false);
 
-  // Download state
   const [isDownloading, setIsDownloading] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
   const [progressStep, setProgressStep] = useState('');
-  const [downloadResult, setDownloadResult] = useState<{
-    animalsCount: number;
-    lotsCount: number;
-    batchesCount: number;
-  } | null>(null);
+  const [downloadResult, setDownloadResult] = useState<CurralPrepResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,7 +55,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
       }
     }
 
-    loadFarmLots();
+    void loadFarmLots();
     return () => {
       mounted = false;
     };
@@ -86,7 +82,6 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
           setProgressStep(p.step);
         }
       );
-
       setDownloadResult(result);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Falha ao baixar dados do servidor';
@@ -107,10 +102,8 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 overflow-hidden">
-        {/* Glow Effect */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 shadow-sm">
@@ -119,7 +112,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
             <div>
               <h3 className="text-base font-black text-white">Preparar para o Curral</h3>
               <p className="text-xs text-slate-400">
-                Baixar dados no celular/tablet para operar 100% offline
+                Checklist completo para operar offline • Versão <span className="font-mono text-emerald-400">{APP_VERSION}</span>
               </p>
             </div>
           </div>
@@ -132,33 +125,28 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
           </button>
         </div>
 
-        {/* Content */}
         {!downloadResult ? (
           <div className="space-y-4 py-4">
-            {/* Farm & Season Banner */}
             <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400 flex items-center gap-1.5">
                   <Building2 className="w-3.5 h-3.5 text-emerald-400" />
                   Propriedade:
                 </span>
-                <span className="font-bold text-white">{activeFarm?.name || 'Fazenda Principal'}</span>
+                <span className="font-bold text-white">{activeFarm?.name || 'Fazenda não selecionada'}</span>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-sky-400" />
                   Estação Reprodutiva:
                 </span>
-                <span className="font-bold text-white">{activeSeason?.name || 'Vigente'}</span>
+                <span className="font-bold text-white">{activeSeason?.name || 'Nenhuma selecionada'}</span>
               </div>
             </div>
 
-            {/* Selection Options */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-bold text-slate-300">
-                  Lotes para o Manejo de Hoje:
-                </label>
+                <label className="text-xs font-bold text-slate-300">Lotes para o Manejo:</label>
                 <button
                   type="button"
                   onClick={() => setDownloadAll(!downloadAll)}
@@ -171,7 +159,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               {downloadAll ? (
                 <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-xs text-emerald-300 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Todos os lotes ativos ({lots.length}) e suas matrizes serão cacheados.</span>
+                  <span>Todos os lotes ativos ({lots.length}) e suas matrizes serão verificados.</span>
                 </div>
               ) : (
                 <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
@@ -213,21 +201,19 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               )}
             </div>
 
-            {/* Checklist of what will be offline */}
             <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-1 text-[11px] text-slate-400">
               <p className="font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                Disponível 100% no Curral:
+                Checklist que será validado:
               </p>
               <div className="grid grid-cols-2 gap-1 text-[10px]">
-                <span className="flex items-center gap-1">✓ Fichas de Matrizes</span>
-                <span className="flex items-center gap-1">✓ Baixa de Sêmen/Botijão</span>
-                <span className="flex items-center gap-1">✓ Manejos D0, D9, IA, DG</span>
-                <span className="flex items-center gap-1">✓ Protocolos Hormonais</span>
+                <span>• Rotas PWA em cache</span>
+                <span>• Estação e fazenda</span>
+                <span>• Lotes e matrizes</span>
+                <span>• Estoque genético único</span>
               </div>
             </div>
 
-            {/* Progress Bar (During download) */}
             {isDownloading && (
               <div className="space-y-2 pt-1">
                 <div className="flex justify-between text-xs text-slate-300">
@@ -250,32 +236,39 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </div>
             )}
 
-            {/* Download Action Button */}
             <button
               onClick={handleStartDownload}
               disabled={isDownloading || (!downloadAll && selectedLotIds.length === 0)}
               className="w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2"
             >
               <DownloadCloud className="w-4 h-4" />
-              {isDownloading ? 'Baixando e Preparando Base...' : 'Baixar Dados para o Curral'}
+              {isDownloading ? 'Validando e Baixando...' : 'Baixar Dados para o Curral'}
             </button>
           </div>
         ) : (
-          /* Success Screen */
-          <div className="py-6 text-center space-y-4 animate-in zoom-in-95 duration-200">
-            <div className="w-14 h-14 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 mx-auto flex items-center justify-center shadow-lg shadow-emerald-500/10">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
+          <div className="py-4 space-y-4 animate-in zoom-in-95 duration-200">
+            <div className="text-center space-y-2">
+              <div
+                className={`w-14 h-14 rounded-full mx-auto flex items-center justify-center border shadow-lg ${
+                  downloadResult.ready
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                    : 'bg-amber-500/20 border-amber-500/40 text-amber-400'
+                }`}
+              >
+                {downloadResult.ready ? <CheckCircle2 className="w-8 h-8" /> : <AlertTriangle className="w-8 h-8" />}
+              </div>
 
-            <div>
-              <h4 className="text-lg font-black text-white">Base Local Pronta!</h4>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto mt-1">
-                Todos os dados foram gravados no dispositivo. Você pode ir para o curral e trabalhar sem conexão à internet.
+              <h4 className="text-lg font-black text-white">
+                {downloadResult.ready ? 'Base Local Pronta!' : 'Preparo Parcial'}
+              </h4>
+              <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                {downloadResult.ready
+                  ? `Checklist 100% validado na versão ${downloadResult.appVersion}.`
+                  : 'Nem todos os itens obrigatórios foram confirmados. Confira abaixo antes de sair para o curral:'}
               </p>
             </div>
 
-            {/* Summary Stats */}
-            <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-950 border border-slate-800 text-xs">
+            <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-center">
               <div className="p-2 rounded-xl bg-slate-900/50">
                 <p className="text-lg font-mono font-black text-emerald-400">{downloadResult.animalsCount}</p>
                 <p className="text-[10px] text-slate-400 font-medium">Matrizes</p>
@@ -286,18 +279,56 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </div>
               <div className="p-2 rounded-xl bg-slate-900/50">
                 <p className="text-lg font-mono font-black text-amber-400">{downloadResult.batchesCount}</p>
-                <p className="text-[10px] text-slate-400 font-medium">Partidas Sêmen</p>
+                <p className="text-[10px] text-slate-400 font-medium">Saldos Únicos</p>
               </div>
             </div>
+
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Fazenda:</span>
+                <span className={downloadResult.farmLoaded ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {downloadResult.farmLoaded ? 'OK' : 'Faltando'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Estação reprodutiva:</span>
+                <span className={downloadResult.seasonLoaded ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {downloadResult.seasonLoaded ? 'OK' : 'Faltando'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Rotas PWA em cache:</span>
+                <span className={downloadResult.routesCached ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                  {downloadResult.routesCached ? 'OK' : 'Parcial'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Versão do app:</span>
+                <span className="font-mono text-slate-200">{downloadResult.appVersion}</span>
+              </div>
+            </div>
+
+            {downloadResult.missingItems.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] space-y-1">
+                <p className="font-bold">Itens pendentes:</p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {downloadResult.missingItems.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <button
               onClick={() => {
                 setDownloadResult(null);
                 onClose();
               }}
-              className="w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 bg-emerald-400 hover:bg-emerald-300 transition-all shadow-lg shadow-emerald-500/20"
+              className={`w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 transition-all shadow-lg ${
+                downloadResult.ready ? 'bg-emerald-400 hover:bg-emerald-300' : 'bg-amber-400 hover:bg-amber-300'
+              }`}
             >
-              Pronto para o Campo!
+              {downloadResult.ready ? 'Pronto para o Campo!' : 'Entendi (Preparo Parcial)'}
             </button>
           </div>
         )}

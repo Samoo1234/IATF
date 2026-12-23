@@ -8018,6 +8018,11 @@ export async function executeStepIA(
       executed_at: data.executed_at,
       bull_id: data.bull_id || '',
       semen_batch_id: data.semen_batch_id || '',
+      genetic_material_batch_id: data.genetic_material_batch_id || null,
+      tank_id: data.tank_id || null,
+      canister_id: data.canister_id || null,
+      owner_client_id: data.owner_client_id || null,
+      event_id: data.event_id || crypto.randomUUID(),
       inseminator_name: data.inseminator_name || null,
       ecc_ia: data.ecc_ia !== undefined && data.ecc_ia !== null ? String(data.ecc_ia) : null,
       notes: data.notes || null,
@@ -9308,90 +9313,41 @@ export async function executeBatchLotManagementIA(params: {
 
   if (isOffline) {
     try {
+      let stockPendingCount = 0;
       for (const item of activeItems) {
-        const bullId = item.bull_id || '';
-        const batchId = item.semen_batch_id || '';
-        const inseminator = item.inseminator_name || params.defaultInseminatorName || null;
-        const ecc = item.ecc_ia !== undefined && item.ecc_ia !== null ? item.ecc_ia : (params.defaultEccIa || null);
-        const isInseminated = Boolean(bullId && batchId);
-
-        const bullObj = bullId ? await offlineDb.bulls.get(bullId) : undefined;
-        const batchObj = batchId ? await offlineDb.semen_batches.get(batchId) : undefined;
-
-        await offlineDb.lot_animals.update(item.lot_animal_id, {
-          bull_id: bullId || undefined,
-          semen_batch_id: batchId || undefined,
-          inseminator_name: inseminator || undefined,
-          ecc_ia: ecc || undefined,
-          bulls: bullObj
-            ? {
-                id: bullObj.id,
-                name: bullObj.name,
-                breeds:
-                  (bullObj.breeds as { name: string } | null) ||
-                  (bullObj.breed ? { name: bullObj.breed } : null),
-              }
-            : undefined,
-          semen_batches: batchObj ? { id: batchObj.id, batch_number: batchObj.batch_number } : undefined,
-          notes: item.notes || null,
-          updated_at: todayIso,
+        const resOffline = await syncEngine.recordOfflineLotIAItem({
+          lot_id: params.lotId,
+          lot_animal_id: item.lot_animal_id,
+          animal_id: item.animal_id,
+          execution_date: params.executionDate,
+          bull_id: item.bull_id || null,
+          genetic_material_batch_id: item.genetic_material_batch_id || null,
+          tank_id: item.tank_id || null,
+          canister_id: item.canister_id || null,
+          owner_client_id: item.owner_client_id || null,
+          inseminator_name: item.inseminator_name || params.defaultInseminatorName || null,
+          ecc_ia: item.ecc_ia !== undefined && item.ecc_ia !== null ? item.ecc_ia : (params.defaultEccIa || null),
+          notes: item.notes || params.notes || null,
+          event_id: item.event_id || crypto.randomUUID(),
+          transit_id: item.transit_id || null,
+          reservation_id: item.reservation_id || null,
         });
-
-        await syncEngine.enqueueMutation('update', 'iatf_lot_animals', item.lot_animal_id, undefined, {
-          id: item.lot_animal_id,
-          bull_id: bullId || null,
-          semen_batch_id: batchId || null,
-          inseminator_name: inseminator || null,
-          ecc_ia: ecc || null,
-          notes: item.notes || null,
-          updated_at: todayIso,
-        });
-
-        if (isInseminated) {
-          await offlineDb.animals.update(item.animal_id, {
-            reproductive_status: 'inseminada',
-            updated_at: todayIso,
-          });
-
-          const mgmts = await offlineDb.animal_managements.where('animal_id').equals(item.animal_id).toArray();
-          const activeMgmt = mgmts.find((m) => m.lot_id === params.lotId && m.status === 'em_andamento') || mgmts[0];
-
-          if (activeMgmt) {
-            await syncEngine.recordOfflineStepIA(activeMgmt.id, {
-              animal_id: item.animal_id,
-              executed_at: params.executionDate,
-              bull_id: bullId,
-              semen_batch_id: batchId,
-              inseminator_name: inseminator,
-              ecc_ia: ecc != null ? String(ecc) : null,
-              notes: item.notes || params.notes || null,
-            });
-          } else if (batchId) {
-            await syncEngine.decrementLocalSemenBatch(batchId, 1);
-          }
-        }
+        if (resOffline.stockPending) stockPendingCount++;
       }
 
       const workedCountInLot = await offlineDb.lot_animals
         .where('lot_id')
         .equals(params.lotId)
-        .filter((la) => Boolean(la.bull_id && la.semen_batch_id))
+        .filter((la) => Boolean(la.bull_id && (la.genetic_material_batch_id || la.semen_batch_id)))
         .count();
-      const iaCountToSave = workedCountInLot;
 
       const events = await offlineDb.management_events.where('lot_id').equals(params.lotId).toArray();
       const iaEvent = events.find((e) => e.step_code === 'IA');
       if (iaEvent) {
         await offlineDb.management_events.update(iaEvent.id, {
-          status: iaCountToSave > 0 ? 'concluido' : 'pendente',
+          status: workedCountInLot > 0 ? 'concluido' : 'pendente',
           execution_date: params.executionDate,
-          animals_worked_count: iaCountToSave,
-          updated_at: todayIso,
-        });
-        await syncEngine.enqueueMutation('update', 'management_events', iaEvent.id, iaEvent.farm_id, {
-          status: iaCountToSave > 0 ? 'concluido' : 'pendente',
-          execution_date: params.executionDate,
-          animals_worked_count: iaCountToSave,
+          animals_worked_count: workedCountInLot,
           updated_at: todayIso,
         });
       }
@@ -9409,7 +9365,15 @@ export async function executeBatchLotManagementIA(params: {
       invalidateCache('animals');
       invalidateCache('semen');
       invalidateCache('metrics');
-      return { success: true, count: activeItems.length };
+      return {
+        success: true,
+        partial: stockPendingCount > 0,
+        count: activeItems.length,
+        error:
+          stockPendingCount > 0
+            ? `${stockPendingCount} matriz(es) gravada(s) com pendência de saldo local — validação final ocorrerá na sincronização.`
+            : undefined,
+      };
     } catch (e: unknown) {
       console.error('executeBatchLotManagementIA offline error:', e);
       return { success: false, count: 0, error: e instanceof Error ? e.message : String(e) };
