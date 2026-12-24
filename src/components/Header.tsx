@@ -35,7 +35,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/protocols': { title: 'Protocolos Reprodutivos', subtitle: 'Modelos de sincronização de cio (D0, D8, D10, DG)' },
   '/import': { title: 'Importação de Planilhas', subtitle: 'Importe dados de matrizes e lotes em Excel (.xlsx)' },
   '/registries': { title: 'Cadastros Gerais', subtitle: 'Fazendas, Retiros, Raças e Categorias' },
-  '/team': { title: 'Equipe & Acessos', subtitle: 'Cadastro direto de colaboradores e controle de permissões' },
+  '/team': { title: 'Equipe & Acessos', subtitle: 'Convite de colaboradores por e-mail e controle de permissões' },
 };
 
 export default function Header({ onOpenMobileMenu }: HeaderProps) {

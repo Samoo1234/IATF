@@ -388,7 +388,8 @@ export default function TeamPage() {
               </div>
               <button
                 onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="Fechar modal de convite"
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -397,6 +398,7 @@ export default function TeamPage() {
             {/* Feedback Alert */}
             {feedback && (
               <div
+                role={feedback.type === 'error' ? 'alert' : 'status'}
                 className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
                   feedback.type === 'success'
                     ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
@@ -415,10 +417,11 @@ export default function TeamPage() {
             {/* Form */}
             <form onSubmit={handleCreateUser} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Nome do Colaborador *</label>
+                <label htmlFor="invite-name" className="block text-xs font-semibold text-slate-300 mb-1.5">Nome do Colaborador *</label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
+                    id="invite-name"
                     type="text"
                     required
                     placeholder="Ex: Dr. Carlos Eduardo ou Manoel Silveira"
@@ -430,10 +433,11 @@ export default function TeamPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">E-mail de Login *</label>
+                <label htmlFor="invite-email" className="block text-xs font-semibold text-slate-300 mb-1.5">E-mail de Login *</label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
+                    id="invite-email"
                     type="email"
                     required
                     placeholder="ex: colaborador@fazenda.com"

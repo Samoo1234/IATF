@@ -131,6 +131,11 @@ html.light .glow-amber {
 }
 
 /* Modern, ultra-slim non-intrusive scrollbar */
+:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

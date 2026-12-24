@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import ts from 'typescript';
+
+const require = createRequire(import.meta.url);
+const root = process.cwd();
+
+function loadTsModule(relPath, extraRequires = {}) {
+  const fullPath = path.join(root, relPath);
+  const src = fs.readFileSync(fullPath, 'utf8');
+  const transpiled = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  const customRequire = (spec) => {
+    if (spec in extraRequires) return extraRequires[spec];
+    return require(spec);
+  };
+  new Function('exports', 'require', transpiled)(mod.exports, customRequire);
+  return mod.exports;
+}
+
+const dateUtils = loadTsModule('src/lib/dateUtils.ts');
+const apiSecurity = loadTsModule('src/lib/apiSecurity.ts', {
+  'next/server': { NextResponse: { json: (body, init) => ({ body, init }) } },
+});
+
+function loadEvaluateCurralPrepChecklist() {
+  const src = fs.readFileSync(path.join(root, 'src/lib/offline/syncEngine.ts'), 'utf8');
+  const start = src.indexOf('export function evaluateCurralPrepChecklist');
+  const end = src.indexOf('\ntype SyncListener', start);
+  assert.ok(start > -1 && end > start, 'evaluateCurralPrepChecklist deve existir em syncEngine.ts');
+  const snippet = src.slice(start, end);
+  const transpiled = ts.transpileModule(snippet, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('exports', transpiled)(mod.exports);
+  return mod.exports.evaluateCurralPrepChecklist;
+}
+
+const evaluateCurralPrepChecklist = loadEvaluateCurralPrepChecklist();
+
+test('Datas e fusos: virada de meia-noite respeita America/Cuiaba e America/Rio_Branco', () => {
+  const instant = new Date('2026-12-24T04:30:00Z');
+  assert.equal(dateUtils.getTodayDateString(instant, 'America/Cuiaba'), '2026-12-24');
+  assert.equal(dateUtils.getTodayDateString(instant, 'America/Rio_Branco'), '2026-12-23');
+});
+
+test('Protocolo IATF: offsets padrao D0, D7(+7), D9(+9), IA(+11), DG(+44/IA+33)', () => {
+  const dates = dateUtils.calculateProtocolDates('2026-12-01');
+  assert.deepEqual(dates, {
+    d0: '2026-12-01',
+    d7: '2026-12-08',
+    d9: '2026-12-10',
+    ia: '2026-12-12',
+    dg: '2027-01-14',
+  });
+});
+
+test('Previsao de parto: IA+295 somente para prenha; nula para vazia/pendente/sem IA', () => {
+  assert.equal(dateUtils.calculateExpectedParturition('2026-12-12', 'prenha'), '2027-10-03');
+  assert.equal(dateUtils.calculateExpectedParturition('2026-12-12', 'vazia'), null);
+  assert.equal(dateUtils.calculateExpectedParturition('2026-12-12', 'pendente'), null);
+  assert.equal(dateUtils.calculateExpectedParturition(null, 'prenha'), null);
+});
+
+test('Denominadores e formatacao pt-BR: prenhas/diagnosticadas e ausencia como — (0/0)', () => {
+  assert.equal(dateUtils.formatPregnancyRate(40, 80), '50,0% (40/80)');
+  assert.equal(dateUtils.formatPregnancyRate(1, 2), '50,0% (1/2)');
+  assert.equal(dateUtils.formatPregnancyRate(0, 0), '— (0/0)');
+  assert.equal(dateUtils.formatPregnancyRate(null, null), '— (0/0)');
+});
+
+test('Checklist offline do curral: pronto somente quando completo e sem divergencia servidor x local', () => {
+  const base = {
+    farmLoaded: true,
+    seasonLoaded: true,
+    routesCached: true,
+    lotsError: null,
+    serverLotsCount: 2,
+    localLotsCount: 2,
+    animalsError: null,
+    serverAnimalsCount: 4,
+    localAnimalsCount: 4,
+    stockError: null,
+    serverBatchesCount: 1,
+    localBatchesCount: 1,
+    reservationsError: null,
+    serverReservationsCount: 0,
+    localReservationsCount: 0,
+    protocolsError: null,
+    protocolsLoaded: true,
+    extraErrors: [],
+  };
+
+  assert.deepEqual(evaluateCurralPrepChecklist(base), { ready: true, missingItems: [], errors: [] });
+
+  const missingLocalBatches = evaluateCurralPrepChecklist({ ...base, localBatchesCount: 0 });
+  assert.equal(missingLocalBatches.ready, false);
+  assert.ok(missingLocalBatches.missingItems.some((m) => m.includes('partidas de sêmen não baixadas')));
+
+  const queryError = evaluateCurralPrepChecklist({ ...base, stockError: 'permission denied' });
+  assert.equal(queryError.ready, false);
+  assert.equal(queryError.errors.length, 1);
+});
+
+test('Seguranca API: anti-SSRF em push, timingSafeSecretEqual e rate limit', () => {
+  const blocked = [
+    'http://127.0.0.1/push',
+    'http://169.254.169.254/latest/meta-data',
+    'https://192.168.1.1/push',
+    'https://evil.internal/push',
+    'https://user:pass@fcm.googleapis.com/fcm/send/abc',
+  ];
+  for (const url of blocked) {
+    assert.equal(apiSecurity.validatePushEndpoint(url).ok, false, `Deveria bloquear ${url}`);
+  }
+
+  assert.equal(apiSecurity.validatePushEndpoint('https://fcm.googleapis.com/fcm/send/abc123').ok, true);
+  assert.equal(apiSecurity.validatePushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz').ok, true);
+
+  assert.equal(apiSecurity.timingSafeSecretEqual('segredo-abc', 'segredo-abc'), true);
+  assert.equal(apiSecurity.timingSafeSecretEqual('segredo-errado', 'segredo-abc'), false);
+  assert.equal(apiSecurity.timingSafeSecretEqual('', 'segredo-abc'), false);
+
+  const key = `ci-test-${Date.now()}`;
+  assert.equal(apiSecurity.checkRateLimit(key, 3, 60_000).allowed, true);
+  assert.equal(apiSecurity.checkRateLimit(key, 3, 60_000).allowed, true);
+  assert.equal(apiSecurity.checkRateLimit(key, 3, 60_000).allowed, true);
+  assert.equal(apiSecurity.checkRateLimit(key, 3, 60_000).allowed, false);
+});
+
+test('Migrations 020..030 presentes e sem policies USING (true) abertas', () => {
+  const dir = path.join(root, 'supabase/migrations');
+  const files = fs.readdirSync(dir).sort();
+  for (const prefix of ['020_', '021_', '022_', '023_', '024_', '025_', '026_', '027_', '028_', '029_', '030_']) {
+    const found = files.find((f) => f.startsWith(prefix) && f.endsWith('.sql'));
+    assert.ok(found, `Migration ${prefix}* nao encontrada`);
+    const content = fs.readFileSync(path.join(dir, found), 'utf8');
+    assert.equal(/USING\s*\(\s*true\s*\)/i.test(content), false, `Migration ${found} contem USING (true)`);
+    assert.equal(/^\s*TRUNCATE\s+TABLE/im.test(content), false, `Migration ${found} contem TRUNCATE TABLE`);
+  }
+});
