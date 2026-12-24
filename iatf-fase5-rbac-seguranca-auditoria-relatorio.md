@@ -104,4 +104,28 @@
 
 ---
 
+## 6. Correção Curta — Alinhamento de Texto Invite-Only em `/team` (`2026-12-23`)
+
+### Evidência da reconferência do Muse no Preview staging
+- **PASS:** regressão dashboard (`3` únicas / `4` participações / `50,0% (1/2)` / saldo `10`); modal de convite sem campo de senha, papel **Somente Leitura (`viewer`)** presente e aviso de convite por e-mail correto.
+- **FAIL:** cabeçalho de `/team` ainda prometia `"Cadastre novos colaboradores com senha direta..."` e botão dizia `"Cadastrar Novo Usuário"`, contradizendo o fluxo invite-only.
+
+### Varredura em `src/` e correções aplicadas
+| Arquivo | Linha | Antes | Depois / Status |
+|---|:---:|---|---|
+| `src/app/team/page.tsx` | `193` | `"Cadastre novos colaboradores com senha direta para inserção de dados no curral e no escritório."` | `"Convide colaboradores por e-mail (administrador, veterinário, operador ou somente leitura). Cada usuário define a própria senha ao aceitar o convite."` |
+| `src/app/team/page.tsx` | `205` | `"Cadastrar Novo Usuário"` | `"Convidar Colaborador"` |
+| `src/app/login/page.tsx` | `150` | `"Cadastro público fechado por segurança. Novos acessos são liberados exclusivamente por convite do administrador da organização."` | **Conforme** (mantido) |
+
+### Verificações executadas
+- Varredura pós-correção em `src/` por `"senha direta"`, `"Cadastrar Novo Usu"`, `"sem necessidade de convite"`, `"senha inicial"`: **0 ocorrências**.
+- `npx tsc --noEmit`: **`PASS`** (`TSC_EXIT=0`).
+- `npx eslint src/app/team/page.tsx`: **`PASS`** (`LINT_EXIT=0`, 0 erros e 0 warnings).
+- Reteste visual no Preview Vercel (`/team`): **`NOT EXECUTED`** — pendente de deploy e reconferência ao vivo do Muse antes da Fase 6.
+
+- **Ambiente:** branch `staging` (produção `skjllqqdhtbrwspwxgqe`, `main` e `.env.local` **intocados**).
+- **Veredito atualizado da Fase 5:** **`PARCIAL`** *(aguardando reconferência ao vivo do Muse no Preview Vercel)*.
+
+---
+
 *Fim da Fase 5. Nenhuma outra fase foi iniciada.*

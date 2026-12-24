@@ -190,7 +190,7 @@ export default function TeamPage() {
             Gestão de Equipe & Usuários
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Cadastre novos colaboradores com senha direta para inserção de dados no curral e no escritório.
+            Convide colaboradores por e-mail (administrador, veterinário, operador ou somente leitura). Cada usuário define a própria senha ao aceitar o convite.
           </p>
         </div>
 
@@ -202,7 +202,7 @@ export default function TeamPage() {
           className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-all shadow-lg glow-emerald cursor-pointer shrink-0"
         >
           <UserPlus className="w-4 h-4 stroke-3" />
-          <span>Cadastrar Novo Usuário</span>
+          <span>Convidar Colaborador</span>
         </button>
       </div>
 
