@@ -281,7 +281,7 @@ test('Correcao de frontend: zero jargao nas telas, modal Escape/rolagem e nav mo
   assert.equal(/<h1[^>]*truncate/.test(headerSrc), false, 'Titulo principal do Header nao deve truncar');
 });
 
-test('MFA admin (aal2): sessao aal1 bloqueada quando TOTP configurado ou ENFORCE_ADMIN_MFA ativo', () => {
+test('MFA admin (aal2): sessao aal1 bloqueada no guard e no handler HTTP POST /api/team/members', async () => {
   const mfa = loadTsModule('src/lib/adminMfaGuard.ts');
   // Negativa 1: admin com MFA enrolado (nextLevel=aal2) tentando agir com aal1 -> BLOQUEADO
   const r1 = mfa.evaluateAdminMfaAccess({ currentLevel: 'aal1', nextLevel: 'aal2', enforceAlways: false });
@@ -297,4 +297,48 @@ test('MFA admin (aal2): sessao aal1 bloqueada quando TOTP configurado ou ENFORCE
   const r3 = mfa.evaluateAdminMfaAccess({ currentLevel: 'aal2', nextLevel: 'aal2', enforceAlways: true });
   assert.equal(r3.allowed, true);
   assert.equal(r3.mfaRequired, false);
+
+  // Negativa 3 (handler real POST /api/team/members): admin com sessao aal1 + nextLevel=aal2 -> HTTP 403
+  const teamRoute = loadTsModule('src/app/api/team/members/route.ts', {
+    '@supabase/supabase-js': { createClient: () => ({}) },
+    '@/lib/apiSecurity': apiSecurity,
+    '@/lib/adminMfaGuard': mfa,
+    '@/lib/supabase/server': {
+      createClient: async () => ({
+        auth: {
+          getUser: async () => ({ data: { user: { id: 'admin-mfa-test-user' } }, error: null }),
+          mfa: {
+            getAuthenticatorAssuranceLevel: async () => ({
+              data: { currentLevel: 'aal1', nextLevel: 'aal2' },
+            }),
+          },
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({
+                    data: { id: 'm1', organization_id: 'org1', role: 'admin', status: 'active' },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    },
+  });
+
+  const resp = await teamRoute.POST(
+    new Request('http://127.0.0.1/api/team/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Teste', email: 'teste@example.com', role: 'operator' }),
+    })
+  );
+  assert.equal(resp.init.status, 403, 'POST /api/team/members deve recusar admin aal1 com HTTP 403');
+  assert.equal(resp.body.success, false);
+  assert.equal(resp.body.mfaRequired, true);
 });

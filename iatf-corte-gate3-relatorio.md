@@ -79,3 +79,36 @@ X-Frame-Options: DENY
 
 - **Veredito honesto do Gate 3:** **`PARCIAL / AGUARDANDO CONFIGURAÇÕES DE PAINEL DO DONO`** (login público ainda ligado no Auth do staging `disable_signup: false`; SMTP, VAPID e ativação TOTP ao vivo dependem de configuração de painel/chaves pelo dono; conferência autenticada dos headers no Preview Vercel depende de sessão SSO).
 - **Não executados (fora de escopo):** migrations em produção, merge para `main`, deploy de produção, Gate 4 (conflitos de ciclo), Gate 5 (inventário físico/piloto), upgrades major Next/ExcelJS.
+
+---
+
+## 6. Adendo Gate 3 — Guarda `aal2` no Banco (Migration 032) e Provas Reais
+
+### 6.1 Arquivos e migration adicionados (somente staging `jqdfurmccmshsilwldnh`)
+- `supabase/migrations/032_gate3_admin_mfa_aal2_guard.sql` (aplicada no staging) e `supabase/migrations/ROLLBACK_032.sql`.
+  - Cria `public.fn_assert_admin_mfa_aal2()` (`SECURITY DEFINER`, `anon_exec = false`, `auth_exec = true`).
+  - Cria trigger `trg_enforce_org_members_admin_mfa` (`BEFORE INSERT OR UPDATE OR DELETE ON public.organization_members`).
+  - Atualiza `public.fn_enforce_movement_rbac_and_audit()` exigindo `fn_assert_admin_mfa_aal2()` em `ADJUSTMENT_POSITIVE` / `ADJUSTMENT_NEGATIVE` (além da exigência existente de `role = 'admin'`).
+- `tests/critical-rules.test.mjs`: teste `T11` expandido para invocar o handler real `POST` de `src/app/api/team/members/route.ts` com sessão admin `aal1` + `nextLevel: 'aal2'`, comprovando retorno HTTP **`403`** e `{ success: false, mfaRequired: true }`.
+
+### 6.2 Provas reais observadas neste adendo
+| Prova | Ambiente | Resultado observado |
+|---|---|---|
+| Admin `admin.alpha` com fator TOTP `verified` temporário tentando `UPDATE organization_members` com JWT `aal = 'aal1'` | Staging `jqdfurmccmshsilwldnh` | **PASS (negativa recusada):** `42501` — `Autenticação em dois fatores (MFA/aal2) obrigatória para ações administrativas.` |
+| Mesmo `UPDATE` com JWT `aal = 'aal2'` | Staging `jqdfurmccmshsilwldnh` | **PASS:** `UPDATE permitido com sessao aal2` |
+| Limpeza pós-prova (fator temporário removido e `display_name` restaurado) | Staging `jqdfurmccmshsilwldnh` | **PASS:** `cleanup_verified` (`0` fatores residuais) |
+| Privilégios `fn_assert_admin_mfa_aal2` e `fn_trg_enforce_org_members_admin_mfa` | Staging `jqdfurmccmshsilwldnh` | **PASS:** `anon_exec = false`, `auth_exec = true` em ambas |
+| Handler real `POST /api/team/members` com sessão admin `aal1` + `nextLevel = 'aal2'` | Teste automatizado `T11` | **PASS:** HTTP **`403`**, `success = false`, `mfaRequired = true` |
+| Revalidação de `GET /auth/v1/settings` em `jqdfurmccmshsilwldnh` | Staging Auth live | **Continua `"disable_signup": false` e `"mailer_autoconfirm": true`** — aguardando desligamento pelo dono no painel Supabase para então rodar tentativa real `POST /auth/v1/signup` recusada |
+| CI completo (`typecheck`, `lint`, `test`, `build`) | Local `staging` | **PASS:** `TYPECHECK=0`, `LINT=0` (`0` avisos), `TEST=11/11 PASS`, `BUILD=0` (`18/18` páginas) |
+| Regressão staging somente leitura | Staging `jqdfurmccmshsilwldnh` | **PASS:** `3` únicas / `4` participações / `50,0% (1/2)`, `F2-RECHECK = 10` doses |
+
+### 6.3 Pendências que dependem exclusivamente do dono (passos exatos)
+1. **Login fechado:** *Supabase Dashboard (`jqdfurmccmshsilwldnh`) → Authentication → Sign In / Providers → Email →* desligar **Allow new users to sign up** (e revisar **Confirm email**). Após isso, avisar para executarmos tentativa real `POST /auth/v1/signup` provando recusa.
+2. **MFA ao vivo no Preview:** confirmar *Authentication → Multi-Factor → TOTP* ativo em `jqdfurmccmshsilwldnh`, ativar no `/team` do Preview com conta admin + app autenticador, validar segundo login com código de 6 dígitos e só então definir `ENFORCE_ADMIN_MFA=true` no Vercel Preview.
+3. **SMTP de convite (`NOT EXECUTED`):** configurar SMTP em *Project Settings → Authentication → SMTP Settings*, incluir `https://iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app/**` em *Authentication → URL Configuration*, e garantir `SUPABASE_SERVICE_ROLE_KEY` e `NEXT_PUBLIC_APP_URL` no Vercel Preview.
+4. **VAPID / Push real (`NOT EXECUTED`):** gerar par VAPID e definir `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e `CRON_SECRET` no Vercel Preview, então ativar notificação no browser e confirmar push recebido.
+5. **Headers na resposta autenticada do Preview (`NOT EXECUTED`):** sem cookie SSO do Vercel, a borda responde `HTTP 302` para `vercel.com/sso-api` (já com `HSTS`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, `Cache-Control: no-store`). Conferir headers da página `/login` após login SSO no navegador ou liberar bypass temporário de proteção para automação.
+
+- **Rollback da migration 032:** executar `supabase/migrations/ROLLBACK_032.sql` no staging `jqdfurmccmshsilwldnh`.
+
