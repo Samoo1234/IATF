@@ -92,43 +92,49 @@ export async function middleware(request: NextRequest) {
     return redirectResponse;
   }
 
-  // Verificação server-side de status ativo e RBAC para rotas restritas (fail-closed para /team)
+  // Verificação server-side de membership ativa e RBAC (fail-closed em TODAS as rotas de negócio)
   if (user && !isLoginPage && !isAuthCallback) {
     try {
-      const { data: memberships } = await supabase
+      const { data: memberships, error: membershipErr } = await supabase
         .from('organization_members')
         .select('role, status')
         .eq('user_id', user.id)
         .order('created_at', { ascending: true });
 
-      const activeMember = (memberships || []).find((m) => (m.status || 'active') === 'active');
-      const hasAnyMembership = (memberships || []).length > 0;
-
-      if (hasAnyMembership && !activeMember) {
+      if (membershipErr) {
         const url = request.nextUrl.clone();
         url.pathname = '/login';
-        url.searchParams.set('error', 'inactive');
+        url.searchParams.set('error', 'auth_check_failed');
         return NextResponse.redirect(url);
       }
 
-      if (pathname.startsWith('/team') && (!activeMember || activeMember.role !== 'admin')) {
+      const activeMember = (memberships || []).find((m) => m.status === 'active');
+      const hasAnyMembership = (memberships || []).length > 0;
+
+      if (!activeMember) {
+        const url = request.nextUrl.clone();
+        url.pathname = '/login';
+        url.searchParams.set('error', hasAnyMembership ? 'inactive' : 'no_membership');
+        return NextResponse.redirect(url);
+      }
+
+      if (pathname.startsWith('/team') && activeMember.role !== 'admin') {
         const url = request.nextUrl.clone();
         url.pathname = '/';
         url.searchParams.set('error', 'forbidden');
         return NextResponse.redirect(url);
       }
     } catch {
-      if (pathname.startsWith('/team')) {
-        const url = request.nextUrl.clone();
-        url.pathname = '/';
-        url.searchParams.set('error', 'forbidden');
-        return NextResponse.redirect(url);
-      }
+      const url = request.nextUrl.clone();
+      url.pathname = '/login';
+      url.searchParams.set('error', 'auth_check_failed');
+      return NextResponse.redirect(url);
     }
   }
 
   // Redirecionar usuário já autenticado tentando acessar /login para a página inicial
-  if (user && isLoginPage && request.nextUrl.searchParams.get('error') !== 'inactive') {
+  const loginErrorParam = request.nextUrl.searchParams.get('error');
+  if (user && isLoginPage && !['inactive', 'no_membership', 'auth_check_failed'].includes(loginErrorParam || '')) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     const redirectResponse = NextResponse.redirect(url);

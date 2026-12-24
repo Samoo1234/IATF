@@ -1,5 +1,5 @@
-import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { checkRateLimit, jsonNoStore, parseJsonWithLimit, validatePushEndpoint } from '@/lib/apiSecurity';
 
 async function getAuthenticatedUserAndOrg() {
   const supabase = await createClient();
@@ -9,7 +9,17 @@ async function getAuthenticatedUserAndOrg() {
   } = await supabase.auth.getUser();
 
   if (authError || !user) {
-    return { error: NextResponse.json({ success: false, error: 'Não autenticado.' }, { status: 401 }) };
+    return { error: jsonNoStore({ success: false, error: 'Não autenticado.' }, { status: 401 }) };
+  }
+
+  const rl = checkRateLimit(`push-sub:${user.id}`, 20, 60_000);
+  if (!rl.allowed) {
+    return {
+      error: jsonNoStore(
+        { success: false, error: 'Limite de requisições excedido.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      ),
+    };
   }
 
   const { data: membership, error: memberError } = await supabase
@@ -21,7 +31,7 @@ async function getAuthenticatedUserAndOrg() {
     .maybeSingle();
 
   if (memberError || !membership) {
-    return { error: NextResponse.json({ success: false, error: 'Organização ativa não encontrada.' }, { status: 403 }) };
+    return { error: jsonNoStore({ success: false, error: 'Organização ativa não encontrada.' }, { status: 403 }) };
   }
 
   return { supabase, user, organizationId: membership.organization_id as string };
@@ -31,39 +41,34 @@ export async function POST(request: Request) {
   const auth = await getAuthenticatedUserAndOrg();
   if ('error' in auth && auth.error) return auth.error;
 
-  let body: {
+  const parsed = await parseJsonWithLimit<{
     subscription?: {
       endpoint?: string;
       keys?: { p256dh?: string; auth?: string };
     };
     deviceLabel?: string;
-  };
+  }>(request, 8_192);
+  if (!parsed.ok) return parsed.response;
 
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ success: false, error: 'JSON inválido.' }, { status: 400 });
+  const endpointCheck = validatePushEndpoint(parsed.data.subscription?.endpoint);
+  if (!endpointCheck.ok) {
+    return jsonNoStore({ success: false, error: endpointCheck.error }, { status: 400 });
   }
 
-  const endpoint = body.subscription?.endpoint?.trim();
-  const p256dh = body.subscription?.keys?.p256dh?.trim();
-  const authKey = body.subscription?.keys?.auth?.trim();
-
-  if (!endpoint || !p256dh || !authKey) {
-    return NextResponse.json(
-      { success: false, error: 'Assinatura push inválida ou incompleta.' },
-      { status: 400 }
-    );
+  const p256dh = (parsed.data.subscription?.keys?.p256dh || '').trim();
+  const authKey = (parsed.data.subscription?.keys?.auth || '').trim();
+  if (!p256dh || !authKey || p256dh.length > 300 || authKey.length > 100) {
+    return jsonNoStore({ success: false, error: 'Chaves de assinatura push inválidas.' }, { status: 400 });
   }
 
   const { error } = await auth.supabase.from('push_subscriptions').upsert(
     {
       user_id: auth.user.id,
       organization_id: auth.organizationId,
-      endpoint,
+      endpoint: endpointCheck.url,
       p256dh,
       auth: authKey,
-      device_label: body.deviceLabel?.slice(0, 120) || 'Dispositivo PWA',
+      device_label: (parsed.data.deviceLabel || 'Dispositivo PWA').slice(0, 120),
       notify_enabled: true,
       updated_at: new Date().toISOString(),
     },
@@ -72,10 +77,10 @@ export async function POST(request: Request) {
 
   if (error) {
     console.error('push_subscriptions upsert error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return jsonNoStore({ success: false, error: 'Não foi possível registrar a assinatura de notificações.' }, { status: 500 });
   }
 
-  return NextResponse.json({ success: true });
+  return jsonNoStore({ success: true });
 }
 
 export async function DELETE(request: Request) {
@@ -83,17 +88,18 @@ export async function DELETE(request: Request) {
   if ('error' in auth && auth.error) return auth.error;
 
   let endpoint: string | undefined;
-  try {
-    const body = (await request.json()) as { endpoint?: string };
-    endpoint = body.endpoint?.trim();
-  } catch {
-    // Se não vier body, desativa todas as assinaturas do usuário
+  const contentLength = Number(request.headers.get('content-length') || 0);
+  if (contentLength > 0) {
+    const parsed = await parseJsonWithLimit<{ endpoint?: string }>(request, 4_096);
+    if (!parsed.ok) return parsed.response;
+    endpoint = parsed.data.endpoint?.trim();
   }
 
   let query = auth.supabase
     .from('push_subscriptions')
     .delete()
-    .eq('user_id', auth.user.id);
+    .eq('user_id', auth.user.id)
+    .eq('organization_id', auth.organizationId);
 
   if (endpoint) {
     query = query.eq('endpoint', endpoint);
@@ -102,8 +108,8 @@ export async function DELETE(request: Request) {
   const { error } = await query;
   if (error) {
     console.error('push_subscriptions delete error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return jsonNoStore({ success: false, error: 'Não foi possível remover a assinatura.' }, { status: 500 });
   }
 
-  return NextResponse.json({ success: true });
+  return jsonNoStore({ success: true });
 }

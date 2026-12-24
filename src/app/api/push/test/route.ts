@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import {
   configureWebPush,
@@ -7,11 +6,12 @@ import {
   webpush,
   type TomorrowEventRow,
 } from '@/lib/pushServer';
+import { checkRateLimit, jsonNoStore, validatePushEndpoint } from '@/lib/apiSecurity';
 
 export async function POST() {
   const vapid = configureWebPush();
   if (!vapid.ok) {
-    return NextResponse.json({ success: false, error: vapid.error }, { status: 503 });
+    return jsonNoStore({ success: false, error: 'Serviço de push indisponível.' }, { status: 503 });
   }
 
   const supabase = await createClient();
@@ -21,27 +21,50 @@ export async function POST() {
   } = await supabase.auth.getUser();
 
   if (authError || !user) {
-    return NextResponse.json({ success: false, error: 'Não autenticado.' }, { status: 401 });
+    return jsonNoStore({ success: false, error: 'Não autenticado.' }, { status: 401 });
   }
+
+  const rl = checkRateLimit(`push-test:${user.id}`, 5, 60_000);
+  if (!rl.allowed) {
+    return jsonNoStore(
+      { success: false, error: 'Aguarde antes de enviar outro alerta de teste.' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
+  const { data: membership, error: memberErr } = await supabase
+    .from('organization_members')
+    .select('organization_id, status')
+    .eq('user_id', user.id)
+    .eq('status', 'active')
+    .limit(1)
+    .maybeSingle();
+
+  if (memberErr || !membership) {
+    return jsonNoStore({ success: false, error: 'Organização ativa não encontrada.' }, { status: 403 });
+  }
+
+  const orgId = membership.organization_id as string;
 
   const { data: subs, error: subsError } = await supabase
     .from('push_subscriptions')
     .select('id, organization_id, endpoint, p256dh, auth')
     .eq('user_id', user.id)
+    .eq('organization_id', orgId)
     .eq('notify_enabled', true);
 
   if (subsError) {
-    return NextResponse.json({ success: false, error: subsError.message }, { status: 500 });
+    console.error('push test subs error:', subsError);
+    return jsonNoStore({ success: false, error: 'Erro ao consultar dispositivos inscritos.' }, { status: 500 });
   }
 
   if (!subs || subs.length === 0) {
-    return NextResponse.json(
+    return jsonNoStore(
       { success: false, error: 'Nenhum dispositivo inscrito. Ative os alertas primeiro.' },
       { status: 400 }
     );
   }
 
-  const orgId = subs[0].organization_id as string;
   const tomorrow = getTomorrowDateBrazil();
 
   const { data: tomorrowEvents } = await supabase
@@ -49,7 +72,7 @@ export async function POST() {
     .select('id, organization_id, farm_id, step_code, title, planned_date, status, farms(name), iatf_lots(code, name)')
     .eq('organization_id', orgId)
     .eq('planned_date', tomorrow.iso)
-    .neq('status', 'completed');
+    .not('status', 'in', '(completed,concluido,cancelado)');
 
   const events = (tomorrowEvents || []) as unknown as TomorrowEventRow[];
   const message =
@@ -64,10 +87,16 @@ export async function POST() {
   const expiredIds: string[] = [];
 
   for (const sub of subs) {
+    const endpointCheck = validatePushEndpoint(sub.endpoint);
+    if (!endpointCheck.ok) {
+      expiredIds.push(sub.id);
+      continue;
+    }
+
     try {
       await webpush.sendNotification(
         {
-          endpoint: sub.endpoint,
+          endpoint: endpointCheck.url,
           keys: { p256dh: sub.p256dh, auth: sub.auth },
         },
         JSON.stringify({
@@ -93,11 +122,11 @@ export async function POST() {
   }
 
   if (sent === 0) {
-    return NextResponse.json(
-      { success: false, error: 'Não foi possível entregar a notificação. Tente desativar e ativar novamente.' },
+    return jsonNoStore(
+      { success: false, error: 'Não foi possível entregar a notificação.' },
       { status: 500 }
     );
   }
 
-  return NextResponse.json({ success: true, sent, eventsFound: events.length });
+  return jsonNoStore({ success: true, sent, eventsFound: events.length });
 }

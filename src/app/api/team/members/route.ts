@@ -1,8 +1,8 @@
-import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
+import { checkRateLimit, jsonNoStore, parseJsonWithLimit } from '@/lib/apiSecurity';
 
-const ALLOWED_ROLES = new Set(['admin', 'veterinarian', 'operator']);
+const ALLOWED_ROLES = new Set(['admin', 'veterinarian', 'operator', 'viewer']);
 
 async function requireActiveAdmin() {
   const supabase = await createClient();
@@ -12,23 +12,34 @@ async function requireActiveAdmin() {
   } = await supabase.auth.getUser();
 
   if (authError || !user) {
-    return { error: NextResponse.json({ success: false, error: 'Não autenticado.' }, { status: 401 }) };
+    return { error: jsonNoStore({ success: false, error: 'Não autenticado.' }, { status: 401 }) };
+  }
+
+  const rl = checkRateLimit(`team:${user.id}`, 30, 60_000);
+  if (!rl.allowed) {
+    return {
+      error: jsonNoStore(
+        { success: false, error: 'Limite de requisições excedido. Tente novamente em instantes.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      ),
+    };
   }
 
   const { data: membership, error: memberError } = await supabase
     .from('organization_members')
     .select('id, organization_id, role, status')
     .eq('user_id', user.id)
+    .eq('status', 'active')
     .limit(1)
     .maybeSingle();
 
   if (memberError || !membership) {
-    return { error: NextResponse.json({ success: false, error: 'Organização não encontrada.' }, { status: 403 }) };
+    return { error: jsonNoStore({ success: false, error: 'Organização ativa não encontrada.' }, { status: 403 }) };
   }
 
-  if (membership.status !== 'active' || membership.role !== 'admin') {
+  if (membership.role !== 'admin') {
     return {
-      error: NextResponse.json(
+      error: jsonNoStore(
         { success: false, error: 'Apenas administradores ativos podem gerenciar a equipe.' },
         { status: 403 }
       ),
@@ -46,67 +57,59 @@ export async function POST(request: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
   if (!serviceRoleKey || !supabaseUrl) {
-    return NextResponse.json(
-      {
-        success: false,
-        error:
-          'Configuração server-side ausente: defina SUPABASE_SERVICE_ROLE_KEY no servidor para criar membros com segurança.',
-      },
+    return jsonNoStore(
+      { success: false, error: 'Serviço administrativo indisponível no servidor.' },
       { status: 503 }
     );
   }
 
-  let body: { name?: string; email?: string; password?: string; role?: string };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ success: false, error: 'JSON inválido.' }, { status: 400 });
-  }
+  const parsed = await parseJsonWithLimit<{ name?: string; email?: string; role?: string }>(request, 16_384);
+  if (!parsed.ok) return parsed.response;
 
-  const name = (body.name || '').trim();
-  const email = (body.email || '').trim().toLowerCase();
-  const password = body.password || '';
-  const role = (body.role || 'operator').trim();
+  const name = (parsed.data.name || '').trim();
+  const email = (parsed.data.email || '').trim().toLowerCase();
+  const role = (parsed.data.role || 'operator').trim();
 
-  if (!name || !email || !email.includes('@')) {
-    return NextResponse.json({ success: false, error: 'Nome e e-mail válido são obrigatórios.' }, { status: 400 });
-  }
-
-  if (password.length < 8) {
-    return NextResponse.json(
-      { success: false, error: 'A senha deve conter no mínimo 8 caracteres.' },
-      { status: 400 }
-    );
+  if (!name || name.length > 120 || !email || email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return jsonNoStore({ success: false, error: 'Nome e e-mail válido são obrigatórios.' }, { status: 400 });
   }
 
   if (!ALLOWED_ROLES.has(role)) {
-    return NextResponse.json({ success: false, error: 'Papel inválido.' }, { status: 400 });
+    return jsonNoStore({ success: false, error: 'Papel inválido.' }, { status: 400 });
   }
 
   const admin = createAdminClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Cria novo usuário via Admin API sem sobrescrever contas existentes e sem disparar onboarding duplicado
-  const { data: created, error: createErr } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { name, display_name: name, skip_onboarding: true },
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || undefined;
+  const redirectTo = appUrl ? `${appUrl.replace(/\/$/, '')}/login` : undefined;
+
+  // Fluxo por convite: administrador nunca define nem conhece a senha do colaborador
+  const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
+    data: { name, display_name: name, skip_onboarding: true },
+    ...(redirectTo ? { redirectTo } : {}),
   });
 
-  if (createErr || !created?.user) {
-    const msg =
-      createErr?.message?.toLowerCase().includes('already') || createErr?.message?.toLowerCase().includes('registered')
-        ? 'Já existe uma conta cadastrada com este e-mail. Por segurança, não é permitido redefinir a senha de contas existentes por este fluxo.'
-        : createErr?.message || 'Erro ao criar conta do colaborador.';
-    return NextResponse.json({ success: false, error: msg }, { status: 409 });
+  if (inviteErr || !invited?.user) {
+    const isDuplicate =
+      inviteErr?.message?.toLowerCase().includes('already') ||
+      inviteErr?.message?.toLowerCase().includes('registered');
+    return jsonNoStore(
+      {
+        success: false,
+        error: isDuplicate
+          ? 'Já existe uma conta cadastrada com este e-mail.'
+          : 'Não foi possível enviar o convite agora.',
+      },
+      { status: isDuplicate ? 409 : 500 }
+    );
   }
 
   const { error: linkErr } = await admin.from('organization_members').upsert(
     {
       organization_id: auth.membership.organization_id,
-      user_id: created.user.id,
+      user_id: invited.user.id,
       role,
       display_name: name,
       email,
@@ -116,52 +119,65 @@ export async function POST(request: Request) {
   );
 
   if (linkErr) {
-    await admin.auth.admin.deleteUser(created.user.id).catch(() => {});
-    return NextResponse.json(
-      { success: false, error: `Usuário criado, mas falhou ao vincular à equipe: ${linkErr.message}` },
+    await admin.auth.admin.deleteUser(invited.user.id).catch(() => {});
+    return jsonNoStore(
+      { success: false, error: 'Falha ao vincular colaborador à organização.' },
       { status: 500 }
     );
   }
 
-  return NextResponse.json({ success: true, user_id: created.user.id }, { status: 201 });
+  return jsonNoStore({ success: true, user_id: invited.user.id, invited: true }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
   const auth = await requireActiveAdmin();
   if ('error' in auth && auth.error) return auth.error;
 
-  let body: { memberId?: string; role?: string; status?: 'active' | 'inactive' };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ success: false, error: 'JSON inválido.' }, { status: 400 });
-  }
+  const parsed = await parseJsonWithLimit<{ memberId?: string; role?: string; status?: 'active' | 'inactive' }>(
+    request,
+    16_384
+  );
+  if (!parsed.ok) return parsed.response;
 
-  if (!body.memberId) {
-    return NextResponse.json({ success: false, error: 'memberId é obrigatório.' }, { status: 400 });
+  const memberId = (parsed.data.memberId || '').trim();
+  if (!memberId) {
+    return jsonNoStore({ success: false, error: 'memberId é obrigatório.' }, { status: 400 });
   }
 
   const updatePayload: Record<string, string> = {};
-  if (body.role !== undefined) {
-    if (!ALLOWED_ROLES.has(body.role)) {
-      return NextResponse.json({ success: false, error: 'Papel inválido.' }, { status: 400 });
+  if (parsed.data.role !== undefined) {
+    if (!ALLOWED_ROLES.has(parsed.data.role)) {
+      return jsonNoStore({ success: false, error: 'Papel inválido.' }, { status: 400 });
     }
-    updatePayload.role = body.role;
+    updatePayload.role = parsed.data.role;
   }
-  if (body.status !== undefined) {
-    if (body.status !== 'active' && body.status !== 'inactive') {
-      return NextResponse.json({ success: false, error: 'Status inválido.' }, { status: 400 });
+  if (parsed.data.status !== undefined) {
+    if (parsed.data.status !== 'active' && parsed.data.status !== 'inactive') {
+      return jsonNoStore({ success: false, error: 'Status inválido.' }, { status: 400 });
     }
-    updatePayload.status = body.status;
+    updatePayload.status = parsed.data.status;
   }
 
   if (Object.keys(updatePayload).length === 0) {
-    return NextResponse.json({ success: false, error: 'Nenhuma alteração informada.' }, { status: 400 });
+    return jsonNoStore({ success: false, error: 'Nenhuma alteração informada.' }, { status: 400 });
   }
 
-  // Impede que o último administrador ativo se rebaixe ou se desative
+  // Busca membro alvo na própria organização
+  const { data: targetMember } = await auth.supabase
+    .from('organization_members')
+    .select('id, user_id, role, status')
+    .eq('id', memberId)
+    .eq('organization_id', auth.membership.organization_id)
+    .maybeSingle();
+
+  if (!targetMember) {
+    return jsonNoStore({ success: false, error: 'Membro não encontrado nesta organização.' }, { status: 404 });
+  }
+
+  // Impede rebaixar ou inativar o último administrador ativo (próprio ou qualquer outro)
   if (
-    body.memberId === auth.membership.id &&
+    targetMember.role === 'admin' &&
+    targetMember.status === 'active' &&
     (updatePayload.status === 'inactive' || (updatePayload.role && updatePayload.role !== 'admin'))
   ) {
     const { count } = await auth.supabase
@@ -172,28 +188,40 @@ export async function PATCH(request: Request) {
       .eq('status', 'active');
 
     if ((count ?? 0) <= 1) {
-      return NextResponse.json(
-        { success: false, error: 'Não é possível remover ou inativar o único administrador ativo da organização.' },
+      return jsonNoStore(
+        { success: false, error: 'Não é possível remover ou inativar o último administrador ativo da organização.' },
         { status: 400 }
       );
     }
   }
 
-  const { data: updatedMember, error } = await auth.supabase
+  const { error } = await auth.supabase
     .from('organization_members')
     .update(updatePayload)
-    .eq('id', body.memberId)
-    .eq('organization_id', auth.membership.organization_id)
-    .select('id')
-    .maybeSingle();
+    .eq('id', memberId)
+    .eq('organization_id', auth.membership.organization_id);
 
   if (error) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return jsonNoStore({ success: false, error: 'Não foi possível atualizar o membro.' }, { status: 400 });
   }
 
-  if (!updatedMember) {
-    return NextResponse.json({ success: false, error: 'Membro não encontrado nesta organização.' }, { status: 404 });
+  // Ao inativar: revoga sessões globais e remove assinaturas push
+  if (updatePayload.status === 'inactive') {
+    await auth.supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', targetMember.user_id)
+      .eq('organization_id', auth.membership.organization_id);
+
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (serviceRoleKey && supabaseUrl) {
+      const admin = createAdminClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      await admin.auth.admin.signOut(targetMember.user_id, 'global').catch(() => {});
+    }
   }
 
-  return NextResponse.json({ success: true });
+  return jsonNoStore({ success: true });
 }

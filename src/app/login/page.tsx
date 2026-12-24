@@ -3,13 +3,12 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Lock, Mail, ArrowRight, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Lock, Mail, ArrowRight, RefreshCw, AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -17,9 +16,15 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('error') === 'inactive') {
+    const err = params.get('error');
+    if (err === 'inactive') {
       setErrorMsg('Sua conta está inativa nesta organização. Contate o administrador.');
       createClient().auth.signOut().catch(() => {});
+    } else if (err === 'no_membership') {
+      setErrorMsg('Sua conta ainda não possui vínculo ativo com nenhuma organização. Solicite convite ao administrador.');
+      createClient().auth.signOut().catch(() => {});
+    } else if (err === 'auth_check_failed') {
+      setErrorMsg('Não foi possível validar sua permissão de acesso. Tente entrar novamente.');
     }
   }, []);
 
@@ -32,32 +37,19 @@ export default function LoginPage() {
     const supabase = createClient();
 
     try {
-      if (isSignUp) {
-        if (password.length < 8) {
-          throw new Error('A senha deve conter no mínimo 8 caracteres.');
-        }
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-        });
-        if (error) throw error;
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('iatf_tab_session', 'active');
-        }
-        setSuccessMsg('Cadastro realizado com sucesso! Verifique seu e-mail ou faça login.');
-        setIsSignUp(false);
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('iatf_tab_session', 'active');
-        }
-        router.push('/');
-        router.refresh();
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      if (error) {
+        throw new Error('Credenciais inválidas. Verifique e-mail e senha.');
       }
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('iatf_tab_session', 'active');
+      }
+      setSuccessMsg('Acesso autorizado! Redirecionando...');
+      router.push('/');
+      router.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Falha na autenticação. Verifique suas credenciais.';
       setErrorMsg(message);
@@ -69,20 +61,18 @@ export default function LoginPage() {
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-6">
-        {/* Brand Banner */}
         <div className="text-center space-y-2">
           <div className="w-14 h-14 rounded-2xl bg-linear-to-tr from-emerald-600 to-teal-400 flex items-center justify-center text-slate-950 font-black text-2xl shadow-xl glow-emerald mx-auto mb-4">
             IATF
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight">
-            {isSignUp ? 'Criar Conta no IATF Master' : 'Acessar Plataforma IATF Master'}
+            Acessar Plataforma IATF Master
           </h1>
           <p className="text-sm text-slate-400">
-            Controle reprodutivo bovino profissional com Supabase
+            Acesso restrito por convite do administrador da organização
           </p>
         </div>
 
-        {/* Card */}
         <div className="glass-card p-6 sm:p-8 rounded-3xl border border-slate-800 bg-slate-900/80 shadow-2xl space-y-6">
           {errorMsg && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2">
@@ -108,6 +98,7 @@ export default function LoginPage() {
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   placeholder="seu.email@fazenda.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -125,6 +116,7 @@ export default function LoginPage() {
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -141,39 +133,22 @@ export default function LoginPage() {
               {loading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Processando...</span>
+                  <span>Autenticando...</span>
                 </>
               ) : (
                 <>
-                  <span>{isSignUp ? 'Criar Nova Conta' : 'Entrar no Sistema'}</span>
+                  <span>Entrar no Sistema</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
 
-          <div className="pt-4 border-t border-slate-800 text-center text-xs text-slate-400">
-            {isSignUp ? (
-              <p>
-                Já tem uma conta cadastrada?{' '}
-                <button
-                  onClick={() => { setIsSignUp(false); setErrorMsg(null); }}
-                  className="text-emerald-400 font-semibold hover:underline"
-                >
-                  Fazer login
-                </button>
-              </p>
-            ) : (
-              <p>
-                Ainda não tem conta de acesso?{' '}
-                <button
-                  onClick={() => { setIsSignUp(true); setErrorMsg(null); }}
-                  className="text-emerald-400 font-semibold hover:underline"
-                >
-                  Cadastre-se
-                </button>
-              </p>
-            )}
+          <div className="pt-4 border-t border-slate-800 text-center text-xs text-slate-400 flex items-start justify-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>
+              Cadastro público fechado por segurança. Novos acessos são liberados exclusivamente por convite do administrador da organização.
+            </span>
           </div>
         </div>
       </div>

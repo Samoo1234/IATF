@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Users, UserPlus, Shield, Stethoscope, 
-  Wrench, Eye, EyeOff, Search, RefreshCw, AlertCircle, 
-  CheckCircle2, X, Lock, Mail, User, Sparkles
+  Wrench, Eye, Search, RefreshCw, AlertCircle, 
+  CheckCircle2, X, Mail, User
 } from 'lucide-react';
 import { 
   getTeamMembers, 
@@ -19,13 +19,11 @@ export default function TeamPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
 
-  // Modal de Cadastro
+  // Modal de Convite
   const [showAddModal, setShowAddModal] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'admin' | 'veterinarian' | 'operator'>('operator');
-  const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState<'admin' | 'veterinarian' | 'operator' | 'viewer'>('operator');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -46,34 +44,10 @@ export default function TeamPage() {
     loadMembers();
   }, []);
 
-  // Gerador criptográfico de senha forte aleatória
-  const generatePassword = () => {
-    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%';
-    const randomValues = new Uint32Array(12);
-    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-      window.crypto.getRandomValues(randomValues);
-    } else {
-      for (let i = 0; i < randomValues.length; i++) {
-        randomValues[i] = (Date.now() + i * 7919) >>> 0;
-      }
-    }
-    let pass = '';
-    for (let i = 0; i < 12; i++) {
-      pass += chars.charAt(randomValues[i] % chars.length);
-    }
-    setPassword(pass);
-    setShowPassword(true);
-  };
-
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim() || !password) {
-      setFeedback({ type: 'error', message: 'Preencha todos os campos obrigatórios.' });
-      return;
-    }
-
-    if (password.length < 8) {
-      setFeedback({ type: 'error', message: 'A senha deve conter pelo menos 8 caracteres.' });
+    if (!name.trim() || !email.trim()) {
+      setFeedback({ type: 'error', message: 'Preencha nome e e-mail do colaborador.' });
       return;
     }
 
@@ -87,7 +61,6 @@ export default function TeamPage() {
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
-          password,
           role,
         }),
       });
@@ -95,22 +68,16 @@ export default function TeamPage() {
       const res = await response.json().catch(() => ({ success: false, error: 'Resposta inválida do servidor.' }));
 
       if (!response.ok || !res.success) {
-        // Fallback controlado apenas se a rota ainda não tiver SERVICE_ROLE_KEY configurada em dev
-        if (response.status === 503) {
-          setFeedback({ type: 'error', message: res.error || 'Serviço administrativo indisponível no servidor.' });
-          return;
-        }
-        setFeedback({ type: 'error', message: res.error || 'Erro ao cadastrar usuário.' });
+        setFeedback({ type: 'error', message: res.error || 'Erro ao enviar convite.' });
         return;
       }
 
       setFeedback({
         type: 'success',
-        message: `Usuário ${name} cadastrado com sucesso! As credenciais já estão prontas para login.`,
+        message: `Convite enviado para ${email}! O colaborador definirá a própria senha ao aceitar.`,
       });
       setName('');
       setEmail('');
-      setPassword('');
       setRole('operator');
       await loadMembers();
       setTimeout(() => {
@@ -198,6 +165,12 @@ export default function TeamPage() {
             <Stethoscope className="w-3 h-3" /> Veterinário / RT
           </span>
         );
+      case 'viewer':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-500/15 text-slate-300 border border-slate-600/40">
+            <Eye className="w-3 h-3" /> Somente Leitura
+          </span>
+        );
       default:
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -270,7 +243,7 @@ export default function TeamPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-          {['all', 'admin', 'veterinarian', 'operator'].map((r) => (
+          {['all', 'admin', 'veterinarian', 'operator', 'viewer'].map((r) => (
             <button
               key={r}
               onClick={() => setRoleFilter(r)}
@@ -284,6 +257,7 @@ export default function TeamPage() {
               {r === 'admin' && 'Administradores'}
               {r === 'veterinarian' && 'Veterinários'}
               {r === 'operator' && 'Operadores'}
+              {r === 'viewer' && 'Leitura'}
             </button>
           ))}
 
@@ -371,6 +345,7 @@ export default function TeamPage() {
                           <option value="admin">Administrador</option>
                           <option value="veterinarian">Veterinário / RT</option>
                           <option value="operator">Operador de Curral</option>
+                          <option value="viewer">Somente Leitura</option>
                         </select>
 
                         {/* Botão de Ativar / Inativar */}
@@ -407,8 +382,8 @@ export default function TeamPage() {
                   <UserPlus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Cadastrar Novo Usuário</h3>
-                  <p className="text-xs text-slate-400">Acesso imediato à organização sem necessidade de convite</p>
+                  <h3 className="text-base font-bold text-white">Convidar Colaborador</h3>
+                  <p className="text-xs text-slate-400">Convite seguro por e-mail — o usuário define a própria senha</p>
                 </div>
               </div>
               <button
@@ -470,39 +445,22 @@ export default function TeamPage() {
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Senha Inicial de Acesso *</label>
-                  <button
-                    type="button"
-                    onClick={generatePassword}
-                    className="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3" /> Gerar Senha
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Mínimo 6 caracteres"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500 transition-colors"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="p-1.5 text-slate-400 hover:text-white absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">Nível de Permissão / Cargo *</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRole('viewer')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      role === 'viewer'
+                        ? 'bg-slate-700/40 border-slate-400 text-white font-bold shadow-xs'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Eye className="w-4 h-4 mb-1" />
+                    <p className="text-xs">Leitura</p>
+                    <p className="text-[10px] text-slate-500 font-normal">Consulta</p>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setRole('operator')}
@@ -514,7 +472,7 @@ export default function TeamPage() {
                   >
                     <Wrench className="w-4 h-4 mb-1" />
                     <p className="text-xs">Operador</p>
-                    <p className="text-[10px] text-slate-500 font-normal">Manejo & Curral</p>
+                    <p className="text-[10px] text-slate-500 font-normal">Manejo &amp; Curral</p>
                   </button>
 
                   <button
@@ -528,7 +486,7 @@ export default function TeamPage() {
                   >
                     <Stethoscope className="w-4 h-4 mb-1" />
                     <p className="text-xs">Veterinário</p>
-                    <p className="text-[10px] text-slate-500 font-normal">Técnico & DG</p>
+                    <p className="text-[10px] text-slate-500 font-normal">Técnico &amp; DG</p>
                   </button>
 
                   <button
@@ -541,7 +499,7 @@ export default function TeamPage() {
                     }`}
                   >
                     <Shield className="w-4 h-4 mb-1" />
-                    <p className="text-xs">Administrador</p>
+                    <p className="text-xs">Admin</p>
                     <p className="text-[10px] text-slate-500 font-normal">Acesso Total</p>
                   </button>
                 </div>
@@ -551,7 +509,7 @@ export default function TeamPage() {
               <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                 <span>
-                  O novo usuário poderá acessar a plataforma imediatamente na tela de login informando o e-mail e senha cadastrados acima.
+                  O administrador não define nem conhece a senha. O colaborador receberá um link de convite para criar a própria senha com segurança.
                 </span>
               </div>
 
@@ -569,7 +527,7 @@ export default function TeamPage() {
                   className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-all shadow-md glow-emerald cursor-pointer disabled:opacity-50 flex items-center gap-2"
                 >
                   {submitting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{submitting ? 'Cadastrando...' : 'Cadastrar e Liberar Acesso'}</span>
+                  <span>{submitting ? 'Enviando convite...' : 'Enviar Convite'}</span>
                 </button>
               </div>
             </form>
