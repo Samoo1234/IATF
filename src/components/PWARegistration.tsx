@@ -20,11 +20,25 @@ export default function PWARegistration() {
       }
     };
 
+    let reloading = false;
+    const handleControllerChange = () => {
+      if (reloading) return;
+      void syncEngine.getQueueSnapshot().then((snap) => {
+        const hasPending = snap.pending.length > 0 || snap.processing.length > 0;
+        if (!hasPending) {
+          reloading = true;
+          window.location.reload();
+        }
+      });
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+
     const registerSW = async () => {
       try {
         const registration = await navigator.serviceWorker.register('/sw.js', {
           scope: '/'
         });
+        void registration.update().catch(() => {});
 
         if (registration.waiting && navigator.serviceWorker.controller) {
           void promptSafeActivation(registration.waiting);
@@ -48,11 +62,19 @@ export default function PWARegistration() {
       }
     };
 
+    const cleanup = () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    };
+
     if (document.readyState === 'complete') {
       void registerSW();
+      return cleanup;
     } else {
       window.addEventListener('load', registerSW);
-      return () => window.removeEventListener('load', registerSW);
+      return () => {
+        window.removeEventListener('load', registerSW);
+        cleanup();
+      };
     }
   }, []);
 

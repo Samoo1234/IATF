@@ -149,3 +149,18 @@ test('Migrations 020..030 presentes e sem policies USING (true) abertas', () => 
     assert.equal(/^\s*TRUNCATE\s+TABLE/im.test(content), false, `Migration ${found} contem TRUNCATE TABLE`);
   }
 });
+
+test('Copy invite-only em /team e sincronismo de versao PWA (sw.js x syncEngine.ts)', () => {
+  const header = fs.readFileSync(path.join(root, 'src/components/Header.tsx'), 'utf8');
+  const team = fs.readFileSync(path.join(root, 'src/app/team/page.tsx'), 'utf8');
+  assert.equal(/cadastro direto|senha direta/i.test(header), false, 'Header.tsx contem copy antiga');
+  assert.equal(/cadastro direto|senha direta/i.test(team), false, 'team/page.tsx contem copy antiga');
+  assert.ok(header.includes('Convite de colaboradores por e-mail e controle de permissões'));
+
+  const sw = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+  const syncEngine = fs.readFileSync(path.join(root, 'src/lib/offline/syncEngine.ts'), 'utf8');
+  const swMatch = sw.match(/SW_VERSION\s*=\s*'([^']+)'/);
+  const appMatch = syncEngine.match(/APP_VERSION\s*=\s*'([^']+)'/);
+  assert.ok(swMatch && appMatch, 'Versoes SW_VERSION e APP_VERSION devem estar definidas');
+  assert.equal(swMatch[1], appMatch[1], `Versao SW (${swMatch[1]}) diverge de APP_VERSION (${appMatch[1]})`);
+});

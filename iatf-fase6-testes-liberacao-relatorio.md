@@ -166,4 +166,30 @@
 
 ---
 
+## 9. Correção Curta — Cache PWA (`iatf-pwa-v7` / `p6.1`) e Prova de Zero `"Cadastro direto"` (`2026-12-23`)
+
+### Causa raiz real
+- Varredura integral em `src/` e `public/` confirmou **0 ocorrências** de `"Cadastro direto"` ou `"de acesso ao sistema"` no código (`src/components/Header.tsx:38` já contém **`'Convite de colaboradores por e-mail e controle de permissões'`** desde o commit `e13dbdd`).
+- Porém, `public/sw.js` ainda estava fixado em **`SW_VERSION = '2026.12.23-p3'`** e **`CACHE_NAME = 'iatf-pwa-v6'`**, mantendo chunks antigos de `/_next/static/` em estratégia `Stale-While-Revalidate` sem invalidar o cache nem recarregar a aba quando o novo Service Worker assume controle.
+
+### Correções aplicadas
+| Arquivo | Antes | Depois |
+|---|---|---|
+| `public/sw.js` | `SW_VERSION = '2026.12.23-p3'`, `CACHE_NAME = 'iatf-pwa-v6'` | `SW_VERSION = '2026.12.23-p6.1'`, `CACHE_NAME = 'iatf-pwa-v7'` (expurga `iatf-pwa-v6` no `activate`) |
+| `src/lib/offline/syncEngine.ts` | `APP_VERSION = '2026.12.23-p3.1'` | `APP_VERSION = '2026.12.23-p6.1'` (alinhado ao `sw.js`) |
+| `src/components/PWARegistration.tsx` | Não chamava `registration.update()` nem recarregava no `controllerchange` | Executa `registration.update()` e recarrega a aba **uma única vez** no `controllerchange` quando não há itens `pending`/`processing` na fila offline |
+| `tests/critical-rules.test.mjs` | Sem teste de copy/versão PWA | Novo teste verificando ausência de `cadastro direto`/`senha direta` em `Header.tsx` e `team/page.tsx` e igualdade `SW_VERSION === APP_VERSION` |
+
+### Verificações executadas
+- Varredura em `src/` e `public/` por `"Cadastro direto|senha direta"`: **`0` ocorrências**.
+- `npm run test`: **`PASS` (`8/8`, `0 fail`)**.
+- `npm run typecheck`: **`PASS` (`TYPECHECK_EXIT=0`)**.
+- `npm run lint`: **`PASS` (`✔ No ESLint warnings or errors`)**.
+- Reteste visual no Preview Vercel (`/team` após ativação do `iatf-pwa-v7` / `v2026.12.23-p6.1`): **`NOT EXECUTED`** — pendente de deploy automático na branch `staging` e reconferência final do Muse.
+
+- **Ambiente:** branch `staging` (produção `skjllqqdhtbrwspwxgqe`, `main` e `.env.local` **intocados**).
+- **Veredito atualizado da Fase 6:** **`PARCIAL`** *(aguardando reconferência ao vivo do Muse no Preview Vercel)*.
+
+---
+
 *Fim da Fase 6. Promoção para produção, ampliação de usuários e aposentadoria definitiva do legado NÃO foram executadas.*
