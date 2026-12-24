@@ -28,7 +28,7 @@
 | **1** | **MFA admin (TOTP / `aal2`)** | **`PARCIAL` — código e negativa `aal1` provados; ativação ao vivo `NOT EXECUTED`** | **Implementado e testado:** guarda `aal2` no servidor ([adminMfaGuard.ts](file:///f:/IATF/src/lib/adminMfaGuard.ts) + [route.ts](file:///f:/IATF/src/app/api/team/members/route.ts)), redirecionamento `aal1 -> /login?mfa=required` no [middleware.ts](file:///f:/IATF/src/middleware.ts), tela de código 6 dígitos no [page.tsx](file:///f:/IATF/src/app/login/page.tsx), e cartão de ativação/desativação + recuperação documentada em [AdminMfaCard.tsx](file:///f:/IATF/src/components/team/AdminMfaCard.tsx) no `/team`. **Negativa provada (`T11`):** sessão `aal1` com `nextLevel: 'aal2'` → `allowed: false`; sessão `aal1` com `ENFORCE_ADMIN_MFA=true` → `allowed: false`; sessão `aal2` → `allowed: true`. `POST /api/team/members` sem sessão → HTTP **`401`** `{"success":false,"error":"Não autenticado."}`. **Falta (`NOT EXECUTED`, dono: Samoel):** confirmar *MFA → TOTP* habilitado no painel Supabase (`jqdfurmccmshsilwldnh` → *Authentication → Multi-Factor*), ativar TOTP no `/team` do Preview com uma conta admin + app autenticador, validar segundo login real e só então definir `ENFORCE_ADMIN_MFA=true` no Vercel Preview. |
 | **2** | **SMTP de convite real** | **`NOT EXECUTED`** | `src/app/api/team/members/route.ts:89` usa `inviteUserByEmail` sem senha conhecida pelo admin. Não há credenciais SMTP nem e-mail de teste controlado nesta sessão. **Falta (dono: Samoel):** configurar SMTP real em *Supabase Dashboard (`jqdfurmccmshsilwldnh`) → Project Settings → Authentication → SMTP Settings*, adicionar `https://iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app/**` em *Authentication → URL Configuration*, confirmar `SUPABASE_SERVICE_ROLE_KEY` e `NEXT_PUBLIC_APP_URL` no Vercel Preview, e disparar convite real para e-mail de teste. |
 | **3** | **VAPID / Cron push** | **`PARCIAL` — negativa do cron provada (`401`); push real `NOT EXECUTED`** | **Prova HTTP real no build compiled staging:** `GET /api/cron/agenda-alerts` sem header → **`401`** `{"success":false,"error":"Não autorizado."}`; com `Bearer wrong-token` → **`401`** `{"success":false,"error":"Não autorizado."}`. **Falta (`NOT EXECUTED`, dono: Samoel):** gerar par de chaves VAPID, configurar `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e `CRON_SECRET` no Vercel Preview (além de `SUPABASE_SERVICE_ROLE_KEY`), ativar notificação em um navegador real e confirmar recebimento de push de teste. |
-| **4** | **Login fechado (cadastro público desligado)** | **`FAIL` (bloqueado no painel Supabase staging)** | UI `/login` não tem botão/rota de cadastro e o middleware bloqueia usuário sem membership ativa. **Porém**, consulta real `GET https://jqdfurmccmshsilwldnh.supabase.co/auth/v1/settings` retornou **`"disable_signup": false`** e **`"mailer_autoconfirm": true`**. **Próximo passo (dono: Samoel):** em *Supabase Dashboard (`jqdfurmccmshsilwldnh`) → Authentication → Sign In / Providers → Email*, desligar *Allow new users to sign up* (e revisar *Confirm email*) e retestar tentativa direta de signup esperando recusa. |
+| **4** | **Login fechado (cadastro público desligado)** | **`PASS`** | **Provado no Supabase staging `jqdfurmccmshsilwldnh` (seção 7):** `GET /auth/v1/settings` → `HTTP 200` com **`"disable_signup": true`**; tentativa direta `POST /auth/v1/signup` (`blocked-signup-gate3@staging.invalid`) → **`HTTP 422`** `{"code":422,"error_code":"signup_disabled","msg":"Signups not allowed for this instance"}`; `SELECT count(*) FROM auth.users` confirmou **`0` usuário criado**. |
 | **5** | **Headers de segurança** | **`PARCIAL` — observados em HTTP real do build Next.js; Preview autenticado `NOT EXECUTED`** | **Observado em resposta real `GET http://127.0.0.1:3099/login` (build staging, `HTTP 200`):** ver lista literal abaixo. **Observado na URL do Preview Vercel sem SSO:** `HTTP 302` (Deployment Protection redireciona para `vercel.com/sso-api`) trazendo `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, `Cache-Control: no-store, max-age=0`. **Falta (`NOT EXECUTED`, dono: Muse/Samoel):** conferir os headers da resposta autenticada do app dentro do Preview Vercel após login SSO. |
 
 ### Headers literais observados em `GET /login` (HTTP `200`, build compilado `staging`)
@@ -111,4 +111,31 @@ X-Frame-Options: DENY
 5. **Headers na resposta autenticada do Preview (`NOT EXECUTED`):** sem cookie SSO do Vercel, a borda responde `HTTP 302` para `vercel.com/sso-api` (já com `HSTS`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, `Cache-Control: no-store`). Conferir headers da página `/login` após login SSO no navegador ou liberar bypass temporário de proteção para automação.
 
 - **Rollback da migration 032:** executar `supabase/migrations/ROLLBACK_032.sql` no staging `jqdfurmccmshsilwldnh`.
+
+---
+
+## 7. Adendo Final Gate 3 — Login Fechado Provado e Decisões Adiadas
+
+### 7.1 Prova real de cadastro público fechado no staging (`jqdfurmccmshsilwldnh`)
+1. `GET https://jqdfurmccmshsilwldnh.supabase.co/auth/v1/settings` (chave `anon` pública, **não transcrita**):
+   - **HTTP `200`**
+   - **`"disable_signup": true`** *(antes estava `false`)*
+   - Observação adicional: `"mailer_autoconfirm": true` permanece registrado para revisão antes de habilitar SMTP real em produção.
+2. Tentativa direta `POST https://jqdfurmccmshsilwldnh.supabase.co/auth/v1/signup` (e-mail descartável `blocked-signup-gate3@staging.invalid`, sem transcrever senha):
+   - **HTTP `422`**
+   - Resposta literal: `{"code":422,"error_code":"signup_disabled","msg":"Signups not allowed for this instance"}`
+3. Verificação no banco staging:
+   - `SELECT count(*)::int AS user_count FROM auth.users WHERE email = 'blocked-signup-gate3@staging.invalid';` → **`0`** (`0` usuário criado).
+
+### 7.2 Itens formalmente adiados por decisão do dono (NÃO são `PASS`)
+- **MFA admin ao vivo no Preview (`TOTP` real):** **ADIADO POR DECISÃO DO DONO** *(código, migration `032`, guarda `aal2` no Postgres/API/middleware e provas negativas `aal1` em banco/handler HTTP `403` estão entregues; ativação TOTP em conta real e `ENFORCE_ADMIN_MFA=true` ficam adiados — não classificados como `PASS`).*
+- **SMTP de convite real:** **ADIADO POR DECISÃO DO DONO** *(não classificado como `PASS`).*
+- **VAPID / Push real no navegador:** **ADIADO POR DECISÃO DO DONO** *(negativa do cron sem segredo/token inválido provada em `HTTP 401`; envio real de push fica adiado — não classificado como `PASS`).*
+
+### 7.3 Veredito Final Honesto do Gate 3
+- **Status final do Gate 3:** **`PARCIAL — APROVADO COM ADIAMENTOS EXPLÍCITOS`**
+  - **`PASS`:** Login fechado (`disable_signup: true` + `POST /auth/v1/signup` recusado com `HTTP 422 signup_disabled` + `0` usuário criado); negativa `aal1` provada no Postgres staging (`42501`) e no handler real `POST /api/team/members` (`HTTP 403`); negativa do cron sem segredo/token errado (`HTTP 401`); 6 headers de segurança observados em `GET /login` (`HTTP 200`) do build compilado `staging`; regressão staging e CI `11/11` verdes.
+  - **`NOT EXECUTED` (Preview SSO):** conferência autenticada dos headers dentro da borda SSO do Preview Vercel (sem cookie SSO, Vercel responde `302` para `vercel.com/sso-api` já com `HSTS`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, `Cache-Control: no-store`).
+  - **`ADIADOS POR DECISÃO DO DONO` (não são `PASS`):** MFA TOTP ao vivo em conta real, SMTP de convite real e VAPID/push real.
+- **Produção (`skjllqqdhtbrwspwxgqe`, `iatf-seven.vercel.app`, `main`):** **100% intocada.**
 
