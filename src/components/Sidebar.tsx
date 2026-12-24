@@ -7,7 +7,6 @@ import {
   LayoutDashboard, 
   CalendarDays, 
   Layers, 
-  Syringe, 
   Package, 
   Upload, 
   FileText, 
@@ -41,6 +40,28 @@ interface NavSection {
   }[];
 }
 
+function CowIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M5 6l-2 2 2 2" />
+      <path d="M19 6l2 2-2 2" />
+      <path d="M7 5c1.5-1 3.2-1.5 5-1.5s3.5.5 5 1.5l1 6.5c0 3.6-2.7 6.5-6 6.5s-6-2.9-6-6.5L7 5z" />
+      <path d="M9 10h.01" />
+      <path d="M15 10h.01" />
+      <path d="M8.5 14.5c0-1.1 1.6-2 3.5-2s3.5.9 3.5 2-.9 2-3.5 2-3.5-.9-3.5-2z" />
+    </svg>
+  );
+}
+
 const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Operacional',
@@ -49,7 +70,7 @@ const NAV_SECTIONS: NavSection[] = [
       { name: 'Cadastros Gerais', href: '/registries', icon: FolderTree },
       { name: 'Agenda de Campo', href: '/agenda', icon: CalendarDays },
       { name: 'Lotes de IATF', href: '/lots', icon: Layers },
-      { name: 'Matrizes & Rebanho', href: '/animals', icon: Syringe },
+      { name: 'Matrizes & Rebanho', href: '/animals', icon: CowIcon },
     ],
   },
   {

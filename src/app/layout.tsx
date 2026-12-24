@@ -7,7 +7,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'IATF Master — Plataforma de Gestão Reprodutiva Bovina',
-  description: 'Sistema profissional de controle operacional de IATF, protocolos hormonais, manejos, estoques de sêmen e inteligência reprodutiva baseada em Supabase.',
+  description: 'Sistema profissional de controle operacional de IATF, protocolos hormonais, manejos, estoques de sêmen e indicadores reprodutivos.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,

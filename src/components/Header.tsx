@@ -10,7 +10,8 @@ import {
   Calendar,
   CalendarDays,
   ChevronDown,
-  Check
+  Check,
+  DownloadCloud
 } from 'lucide-react';
 import { getOrgMetadata, type OrgMetadata } from '@/lib/db';
 import { useActiveFarm } from '@/context/FarmContext';
@@ -113,22 +114,22 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
         </div>
       </div>
 
-      {/* Right: Farm Switcher Dropdown & Quick Actions */}
-      <div className="flex items-center gap-3">
+        {/* Right: Farm Switcher Dropdown & Quick Actions */}
+      <div className="flex items-center gap-2 sm:gap-2.5">
         
         {/* Farm Switcher Dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setFarmDropdownOpen(!farmDropdownOpen)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-emerald-500/40 transition-all text-xs group cursor-pointer shadow-sm"
+            className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-emerald-500/40 transition-all text-xs group cursor-pointer shadow-sm"
             title="Clique para alternar de fazenda"
           >
-            <div className="w-5 h-5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+            <div className="w-5 h-5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
               <Building2 className="w-3 h-3" />
             </div>
 
             <div className="text-left hidden sm:block">
-              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-35 truncate">
+              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-44 lg:max-w-56 truncate">
                 {activeFarmName}
               </span>
               <span className="text-[9px] text-slate-400 block leading-tight">
@@ -136,7 +137,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
               </span>
             </div>
 
-            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${farmDropdownOpen ? 'rotate-180 text-emerald-400' : ''}`} />
+            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform shrink-0 ${farmDropdownOpen ? 'rotate-180 text-emerald-400' : ''}`} />
           </button>
 
           {/* Farm Switcher Popup */}
@@ -205,7 +206,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
             </div>
 
             <div className="text-left hidden sm:block">
-              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-32 truncate">
+              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-44 lg:max-w-56 truncate">
                 {activeSeason?.name || 'Estação Padrão'}
               </span>
               <span className="text-[9px] text-emerald-400 font-semibold block leading-tight">
@@ -254,6 +255,19 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
             </div>
           )}
         </div>
+
+        {/* Botão direto e visível: Preparar para o curral */}
+        <button
+          type="button"
+          onClick={() => setPrepModalOpen(true)}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-all cursor-pointer shrink-0"
+          title="Preparar dados para trabalhar no curral sem internet"
+          aria-label="Preparar para o curral"
+        >
+          <DownloadCloud className="w-4 h-4 shrink-0" />
+          <span className="hidden md:inline whitespace-nowrap">Preparar para o curral</span>
+          <span className="md:hidden whitespace-nowrap">Curral</span>
+        </button>
 
         {/* Offline / Curral Sync Badge */}
         <SyncStatusBadge onOpenPrepModal={() => setPrepModalOpen(true)} />

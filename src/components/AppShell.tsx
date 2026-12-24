@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { LayoutDashboard, Layers, CalendarDays, Package, FileText } from 'lucide-react';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
 import { createClient } from '@/lib/supabase/client';
@@ -171,10 +173,40 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             />
 
             {/* Dynamic Page Content */}
-            <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
+            <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1600px] w-full mx-auto">
               {children}
             </main>
           </div>
+
+          {/* Barra de navegação inferior no mobile com rótulos */}
+          <nav
+            aria-label="Navegação principal mobile"
+            className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur-xl border-t border-slate-800 px-1 py-1.5 grid grid-cols-5 gap-1 print:hidden"
+          >
+            {[
+              { href: '/', label: 'Início', icon: LayoutDashboard },
+              { href: '/lots', label: 'Lotes', icon: Layers },
+              { href: '/agenda', label: 'Agenda', icon: CalendarDays },
+              { href: '/estoque-semen', label: 'Estoque', icon: Package },
+              { href: '/reports', label: 'Relatórios', icon: FileText },
+            ].map(({ href, label, icon: Icon }) => {
+              const active = pathname === href || (href !== '/' && pathname.startsWith(href));
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-xl text-[10px] font-semibold transition-colors ${
+                    active
+                      ? 'text-emerald-400 bg-emerald-500/10'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mb-0.5 shrink-0" />
+                  <span className="truncate max-w-full">{label}</span>
+                </Link>
+              );
+            })}
+          </nav>
         </div>
       </SeasonProvider>
     </FarmProvider>

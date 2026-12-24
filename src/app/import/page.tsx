@@ -429,14 +429,10 @@ export default function ImportPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-6 rounded-2xl border border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-5 rounded-2xl border border-slate-800">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Upload className="w-6 h-6 text-emerald-400" />
-            Importador Transacional &amp; Idempotente (.xlsx)
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Validação no servidor (org, fazenda, papel e atomicidade) para{' '}
+          <p className="text-sm text-slate-400">
+            Validação automática de fazenda e permissão para{' '}
             <strong className="text-slate-200">
               {farmLoading
                 ? 'Carregando fazenda ativa...'
@@ -444,17 +440,38 @@ export default function ImportPage() {
                 ? resolvedFarm.name
                 : 'nenhuma fazenda cadastrada/selecionada — selecione uma fazenda no cabeçalho'}
             </strong>
-            . Limites: 5 MB • 20 abas • 2.000 linhas • 50 colunas • 500 chars/célula.
+            . Limites: 5 MB • 20 abas • 2.000 linhas • 50 colunas • 500 caracteres/célula.
           </p>
         </div>
-        {fileName && (
+        <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
-            onClick={handleReset}
-            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold inline-flex items-center gap-2 self-start sm:self-auto"
+            type="button"
+            onClick={() => {
+              const rows =
+                mode === 'animals'
+                  ? [{ Brinco: 'BR-001', Categoria: 'Multípara', Raca: 'Nelore', Retiro: 'Sede', Observacoes: '' }]
+                  : [{ Touro: 'Exemplo Touro', Partida: 'P-001', Botijao: 'BOT-01', Caneca: 1, Quantidade: 10, Sexagem: 'Convencional', Cliente: '', Observacoes: '' }];
+              void import('@/lib/excelUtils').then(({ exportRowsToExcel }) =>
+                exportRowsToExcel(
+                  rows,
+                  mode === 'animals' ? 'Modelo_Matrizes' : 'Modelo_Semen',
+                  mode === 'animals' ? 'Modelo_Importacao_Matrizes.xlsx' : 'Modelo_Importacao_Semen.xlsx'
+                )
+              );
+            }}
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
           >
-            <Trash2 className="w-4 h-4" /> Limpar
+            <FileSpreadsheet className="w-4 h-4" /> Baixar modelo (.xlsx)
           </button>
-        )}
+          {fileName && (
+            <button
+              onClick={handleReset}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" /> Limpar
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Mode Switch */}
@@ -494,7 +511,7 @@ export default function ImportPage() {
             className="rounded border-slate-700 bg-slate-900 text-emerald-500"
           />
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-          Modo atômico (se houver erro em qualquer linha, nada é gravado)
+          Gravação segura (se houver erro em qualquer linha, nada é gravado)
         </label>
       </div>
 
@@ -532,8 +549,8 @@ export default function ImportPage() {
           </h3>
           <p className="text-xs text-slate-400 mt-1">
             {sheetNames.length > 0
-              ? `Aba analisada: ${selectedSheet} • ${totalRows} registros • Chave idempotente: ${fileHash.slice(0, 12)}`
-              : 'Reimportar exatamente a mesma planilha é idempotente e não duplica registros ou doses.'}
+              ? `Aba analisada: ${selectedSheet} • ${totalRows} registros • Código da planilha: ${fileHash.slice(0, 12)}`
+              : 'Reenviar exatamente a mesma planilha é seguro e não duplica registros ou doses.'}
           </p>
         </div>
 
@@ -678,9 +695,9 @@ export default function ImportPage() {
                 )}
                 <span>
                   {importResult.atomic_aborted
-                    ? `Importação abortada atomicamente (0 gravados) — ${importResult.errors.length} erro(s) encontrado(s).`
+                    ? `Importação cancelada (nenhum registro gravado) — ${importResult.errors.length} erro(s) encontrado(s).`
                     : importResult.idempotent_replay
-                    ? `Reimportação idempotente: planilha já processada anteriormente (0 duplicações).`
+                    ? `Planilha já importada anteriormente (0 duplicações).`
                     : `Importação concluída: ${importResult.inserted} inserido(s), ${importResult.existing} já existente(s), ${importResult.errors.length} erro(s).`}
                 </span>
               </div>

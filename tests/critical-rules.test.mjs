@@ -217,3 +217,54 @@ test('Motor de Relatorios Excel: gera .xlsx de 4 familias com 125 linhas sem tru
     assert.equal(ws.getRow(131).getCell(3).value, fam.footer.col3);
   }
 });
+
+test('Correcao de frontend: zero jargao nas telas, modal Escape/rolagem e nav mobile com rotulos', () => {
+  const uiFiles = [
+    'src/app/layout.tsx',
+    'src/app/page.tsx',
+    'src/app/agenda/page.tsx',
+    'src/app/lots/page.tsx',
+    'src/app/protocols/page.tsx',
+    'src/app/registries/page.tsx',
+    'src/app/import/page.tsx',
+    'src/app/estoque-semen/page.tsx',
+    'src/app/reports/page.tsx',
+    'src/app/team/page.tsx',
+    'src/components/AgendaPushAlertButton.tsx',
+    'src/components/offline/CurralPrepModal.tsx',
+    'src/components/reports/ReportEngineView.tsx',
+    'src/components/genetic-inventory/GeneticDashboardView.tsx',
+    'src/components/genetic-inventory/MovementsLedgerView.tsx',
+    'src/components/genetic-inventory/MovementWizard.tsx',
+  ];
+  const forbidden = [
+    /Supabase Live/i,
+    /Carregando dados do Supabase/i,
+    /Carregando lotes do Supabase/i,
+    /Carregando cadastros do Supabase/i,
+    /RN-04/,
+    /Movimentações \(Ledger\)/i,
+    /Importador Transacional/i,
+    /Rotas PWA em cache/i,
+    /Workflow Ativo/i,
+    /Ver Workflow/i,
+    /Abrir Workflow/i,
+    /Dispositivo PWA/i,
+    /livro razão/i,
+  ];
+  for (const rel of uiFiles) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const rx of forbidden) {
+      assert.equal(rx.test(content), false, `Jargao proibido (${rx}) encontrado em ${rel}`);
+    }
+  }
+
+  const prep = fs.readFileSync(path.join(root, 'src/components/offline/CurralPrepModal.tsx'), 'utf8');
+  assert.ok(prep.includes("e.key === 'Escape'"), 'CurralPrepModal deve fechar com Escape');
+  assert.ok(prep.includes('max-h-[90vh]'), 'CurralPrepModal deve limitar altura com rolagem interna');
+
+  const shell = fs.readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
+  for (const label of ['Início', 'Lotes', 'Agenda', 'Estoque', 'Relatórios']) {
+    assert.ok(shell.includes(`label: '${label}'`), `Nav mobile deve incluir rotulo ${label}`);
+  }
+});

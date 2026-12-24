@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
+  ChevronDown,
+  Download,
   FileSpreadsheet,
   Filter,
   Layers,
@@ -128,6 +130,7 @@ export default function ReportEngineView({
   // Estados de dados e erro (nunca engolir erro como vazio)
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -291,7 +294,7 @@ export default function ReportEngineView({
   const handleExportExcel = async () => {
     setExportError(null);
     if (isViewer) {
-      setExportError('Perfil somente leitura (viewer) não possui permissão para exportar relatórios.');
+      setExportError('Perfil somente leitura não possui permissão para exportar relatórios.');
       return;
     }
 
@@ -597,7 +600,7 @@ export default function ReportEngineView({
   const handlePrintPdf = async () => {
     setExportError(null);
     if (isViewer) {
-      setExportError('Perfil somente leitura (viewer) não possui permissão para exportar PDF.');
+      setExportError('Perfil somente leitura não possui permissão para exportar PDF.');
       return;
     }
     const baseFilters = {
@@ -633,7 +636,7 @@ export default function ReportEngineView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">
             <Filter className="w-4 h-4" />
-            <span>Filtros Universais do Motor de Relatórios</span>
+            <span>Filtros dos Relatórios</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -645,41 +648,63 @@ export default function ReportEngineView({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Atualizar</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void handleExportExcel()}
-              disabled={isViewer || exporting || loading}
-              title={
-                isViewer
-                  ? 'Perfil Somente Leitura (viewer) não pode exportar relatórios.'
-                  : 'Exportar tabela atual completa para Excel (.xlsx) sem truncamento'
-              }
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isViewer ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />}
-              <span>{exporting ? 'Gerando...' : 'Exportar Excel (.xlsx)'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handlePrintPdf()}
-              disabled={isViewer || loading}
-              title={
-                isViewer
-                  ? 'Perfil Somente Leitura (viewer) não pode exportar PDF.'
-                  : 'Imprimir ou salvar relatório em PDF A4'
-              }
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isViewer ? <Lock className="w-3.5 h-3.5" /> : <Printer className="w-3.5 h-3.5" />}
-              <span>Imprimir / PDF A4</span>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setExportMenuOpen((prev) => !prev)}
+                disabled={isViewer || exporting || loading}
+                title={
+                  isViewer
+                    ? 'Perfil Somente Leitura não pode exportar relatórios.'
+                    : 'Exportar relatório atual em Excel ou PDF'
+                }
+                aria-expanded={exportMenuOpen}
+                aria-haspopup="menu"
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isViewer ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                <span>{exporting ? 'Gerando...' : 'Exportar'}</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+              {exportMenuOpen && !isViewer && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-48 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-40 text-xs space-y-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      void handleExportExcel();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                    <span>Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      void handlePrintPdf();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 text-sky-400" />
+                    <span>Imprimir / PDF A4</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {isViewer && (
           <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
             <Lock className="w-4 h-4 shrink-0" />
-            <span>Perfil Somente Leitura (viewer): visualização liberada em tela, exportação Excel/PDF bloqueada no cliente e no servidor.</span>
+            <span>Perfil Somente Leitura: visualização liberada na tela, exportação Excel e PDF bloqueada.</span>
           </div>
         )}
 
@@ -953,7 +978,7 @@ export default function ReportEngineView({
         {loading && (
           <div className="py-16 flex items-center justify-center gap-3 text-slate-400 text-xs">
             <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
-            <span>Consultando fonte única no servidor...</span>
+            <span>Carregando relatório...</span>
           </div>
         )}
 

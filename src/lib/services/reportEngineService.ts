@@ -437,7 +437,7 @@ export async function buildReportExcelBuffer(spec: ExcelReportSpec): Promise<Arr
 
   // Linhas 2 e 3: Metadados de escopo e emissão
   const metaPartsLine1 = [
-    spec.metadata.organization ? `Org: ${spec.metadata.organization}` : null,
+    spec.metadata.organization ? `Empresa: ${spec.metadata.organization}` : null,
     `Fazenda: ${spec.metadata.farmLabel || 'Todas'}`,
     spec.metadata.lotLabel ? `Lote: ${spec.metadata.lotLabel}` : null,
   ].filter(Boolean);

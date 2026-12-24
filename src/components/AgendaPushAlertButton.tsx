@@ -16,7 +16,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 }
 
 function detectDeviceLabel(): string {
-  if (typeof navigator === 'undefined') return 'Dispositivo PWA';
+  if (typeof navigator === 'undefined') return 'Este dispositivo';
   const ua = navigator.userAgent;
   if (/iPad/i.test(ua)) return 'iPad';
   if (/iPhone/i.test(ua)) return 'iPhone';

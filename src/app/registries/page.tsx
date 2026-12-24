@@ -1200,7 +1200,7 @@ export default function RegistriesPage() {
       {loading ? (
         <div className="flex items-center justify-center py-16 text-slate-400 gap-3">
           <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
-          Carregando cadastros do Supabase...
+          Carregando cadastros...
         </div>
       ) : activeTab === 'matrizes' ? (
         /* ===== TAB: MATRIZES ===== */

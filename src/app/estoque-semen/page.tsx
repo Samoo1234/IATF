@@ -7,8 +7,6 @@ import {
   Dna, 
   Layers, 
   Plus, 
-  LogOut, 
-  ArrowRightLeft, 
   User, 
   History, 
   FileText, 
@@ -256,21 +254,17 @@ export default function EstoqueSemenPage() {
         </div>
       )}
 
-      {/* Header Principal do Módulo */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/90 p-6 rounded-3xl border border-slate-800 shadow-xl">
+      {/* Barra superior do módulo */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/90 p-5 rounded-3xl border border-slate-800 shadow-xl">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-black text-white flex items-center gap-2.5 tracking-tight">
-              <Package className="w-7 h-7 text-emerald-400 shrink-0" />
-              Estoque de Sêmen & Doses
-            </h1>
             <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold">
               <Building2 className="w-3.5 h-3.5" />
               {farmName}
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Controle criogênico auditável, rastreabilidade por botijão/caneca, livro razão imutável e comprovantes de retirada.
+            Controle por botijão e caneca, extrato completo de movimentações e comprovantes de retirada.
           </p>
         </div>
 
@@ -327,7 +321,7 @@ export default function EstoqueSemenPage() {
               </>
             ) : (
               <>
-                <Plus className="w-4 h-4" /> Nova Movimentação
+                <Plus className="w-4 h-4" /> Registrar Movimentação
               </>
             )}
           </button>
@@ -368,106 +362,121 @@ export default function EstoqueSemenPage() {
         </div>
       )}
 
-      {/* Sub-navegação por Abas do Módulo */}
-      <div className="flex border-b border-slate-800 bg-slate-900/60 p-1.5 rounded-2xl gap-1 overflow-x-auto custom-scrollbar text-xs font-semibold select-none">
-        <button
-          onClick={() => setActiveTab('overview')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'overview'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" /> Visão Geral
-        </button>
+      {/* Sub-navegação agrupada em 5 abas com indicador visual de rolagem */}
+      <div className="relative">
+        <div className="flex border border-slate-800 bg-slate-900/60 p-1.5 rounded-2xl gap-1 overflow-x-auto custom-scrollbar text-xs font-semibold select-none">
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'overview'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> Visão Geral
+          </button>
 
-        <button
-          onClick={() => setActiveTab('tanks')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'tanks'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" /> Botijões & Canecas
-        </button>
+          <button
+            onClick={() => setActiveTab('tanks')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'tanks' || activeTab === 'inventory'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" /> Botijões &amp; Inventário
+          </button>
 
-        <button
-          onClick={() => setActiveTab('inventory')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'inventory'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <Package className="w-3.5 h-3.5" /> Inventário de Lotes
-        </button>
+          <button
+            onClick={() => setActiveTab('movements')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'movements'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" /> Extrato de Movimentações
+          </button>
 
-        <button
-          onClick={() => { handleOpenWizard('inbound'); }}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5 text-emerald-400" /> Entradas
-        </button>
+          <button
+            onClick={() => setActiveTab('clients')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'clients'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <User className="w-3.5 h-3.5" /> Clientes (Custódia)
+          </button>
 
-        <button
-          onClick={() => { handleOpenWizard('outbound'); }}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all whitespace-nowrap cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5 text-rose-400" /> Saídas
-        </button>
-
-        <button
-          onClick={() => { handleOpenWizard('transfer'); }}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all whitespace-nowrap cursor-pointer"
-        >
-          <ArrowRightLeft className="w-3.5 h-3.5 text-cyan-400" /> Transferências
-        </button>
-
-        <button
-          onClick={() => setActiveTab('clients')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'clients'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <User className="w-3.5 h-3.5" /> Clientes (Custódia)
-        </button>
-
-        <button
-          onClick={() => setActiveTab('movements')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'movements'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" /> Movimentações (Ledger)
-        </button>
-
-        <button
-          onClick={() => setActiveTab('receipts')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'receipts'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5" /> Comprovantes
-        </button>
-
-        <button
-          onClick={() => setActiveTab('reports')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'reports'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" /> Relatórios
-        </button>
+          <button
+            onClick={() => setActiveTab('receipts')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'receipts' || activeTab === 'reports'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" /> Comprovantes &amp; Relatórios
+          </button>
+        </div>
+        <div className="pointer-events-none sm:hidden absolute inset-y-0 right-0 w-8 rounded-r-2xl bg-linear-to-l from-slate-950/90 to-transparent" />
       </div>
+
+      {/* Sub-alternância contextual */}
+      {(activeTab === 'tanks' || activeTab === 'inventory') && (
+        <div className="flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('tanks')}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer border ${
+              activeTab === 'tanks'
+                ? 'bg-slate-800 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Botijões &amp; Canecas
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('inventory')}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer border ${
+              activeTab === 'inventory'
+                ? 'bg-slate-800 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Inventário de Partidas
+          </button>
+        </div>
+      )}
+
+      {(activeTab === 'receipts' || activeTab === 'reports') && (
+        <div className="flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('receipts')}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer border ${
+              activeTab === 'receipts'
+                ? 'bg-slate-800 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Comprovantes de Retirada
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('reports')}
+            className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer border ${
+              activeTab === 'reports'
+                ? 'bg-slate-800 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Relatórios de Estoque
+          </button>
+        </div>
+      )}
 
       {/* Conteúdo Dinâmico da Aba */}
       {loading ? (

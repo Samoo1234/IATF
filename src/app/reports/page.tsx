@@ -56,6 +56,7 @@ export default function ReportsPage() {
   const { seasons, activeSeasonId, activeSeason } = useActiveSeason();
 
   const [activeTab, setActiveTab] = useState<ReportTab>('motor_relatorios');
+  const [legacyExportOpen, setLegacyExportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Filtros de seleção
@@ -334,47 +335,63 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6 pb-12">
-      {/* 1. Header do Módulo de Relatórios */}
+      {/* 1. Barra superior do módulo */}
       <div className="glass-card bg-slate-900/90 p-5 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 print:hidden">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-black shadow-inner">
-              <FileText className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-black shadow-inner">
+              <FileText className="w-4 h-4" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-white flex items-center gap-2">
-                Relatórios & Indicadores Reprodutivos
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  IATF Master
-                </span>
-              </h1>
-              <p className="text-xs text-slate-400">
-                Desempenho zootécnico por lote e por categoria de matriz (Novilha, Primípara, Secundípara, Multípara).
-              </p>
-            </div>
+            <p className="text-xs sm:text-sm text-slate-300">
+              Desempenho por matriz, lote, fazenda e sêmen — mesmos números do painel principal.
+            </p>
           </div>
         </div>
 
-        {/* Botões de Ação: Excel e Imprimir / PDF (ocultos no Motor, pois ele tem barra própria com RBAC) */}
+        {/* Menu único Exportar nas abas legadas (Central de Relatórios já possui menu próprio) */}
         {activeTab !== 'motor_relatorios' && (
-          <div className="flex items-center gap-2.5 self-start md:self-auto">
+          <div className="relative self-start md:self-auto">
             <button
-              onClick={handleExportExcel}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold px-3.5 py-2 rounded-xl border border-slate-700 text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
-              title="Exportar dados da visualização atual para planilha Excel"
-            >
-              <Download className="w-4 h-4 text-emerald-400" />
-              <span>Exportar Excel (.xlsx)</span>
-            </button>
-
-            <button
-              onClick={() => window.print()}
+              type="button"
+              onClick={() => setLegacyExportOpen((prev) => !prev)}
               className="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
-              title="Imprimir ou salvar relatório oficial em PDF"
+              aria-expanded={legacyExportOpen}
+              aria-haspopup="menu"
             >
-              <Printer className="w-4 h-4" />
-              <span>Imprimir / PDF Oficial</span>
+              <Download className="w-4 h-4" />
+              <span>Exportar</span>
             </button>
+            {legacyExportOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-48 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-40 text-xs space-y-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setLegacyExportOpen(false);
+                    handleExportExcel();
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-100 flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-emerald-400" />
+                  <span>Excel (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setLegacyExportOpen(false);
+                    window.print();
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-100 flex items-center gap-2 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-sky-400" />
+                  <span>Imprimir / PDF A4</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -525,7 +542,7 @@ export default function ReportsPage() {
       {/* 4. Abas de Navegação */}
       <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-2 print:hidden">
         {[
-          { id: 'motor_relatorios' as const, label: 'Motor de Relatórios (Fonte Única)', icon: FileText },
+          { id: 'motor_relatorios' as const, label: 'Central de Relatórios', icon: FileText },
           { id: 'ficha_final' as const, label: 'Ficha Relatório Final (DG / Campo)', icon: FileText },
           { id: 'lote_categoria' as const, label: 'Desempenho por Lote × Categoria', icon: Layers },
           { id: 'comparativo_categoria' as const, label: 'Comparativo por Categoria', icon: BarChart3 },
@@ -553,7 +570,7 @@ export default function ReportsPage() {
         <div className="border-b border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 print:hidden">
           <div>
             <h2 className="text-base font-extrabold text-white uppercase tracking-wider">
-              {activeTab === 'motor_relatorios' && 'Motor de Relatórios Unificado — Matrizes, Lotes, Fazendas e Sêmen'}
+              {activeTab === 'motor_relatorios' && 'Central de Relatórios — Matrizes, Lotes, Fazendas e Sêmen'}
               {activeTab === 'ficha_final' && 'Ficha de Relatório Final de Campo (DG / Diagnóstico de Gestação)'}
               {activeTab === 'lote_categoria' && 'Relatório Analítico de Concepção por Lote e Categoria Zootécnica'}
               {activeTab === 'comparativo_categoria' && 'Comparativo Consolidado de Desempenho por Categoria Animal'}

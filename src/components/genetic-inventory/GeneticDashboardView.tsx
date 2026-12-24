@@ -55,7 +55,7 @@ export default function GeneticDashboardView({
             <Plus className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-white group-hover:text-emerald-300 transition-colors">Nova Entrada</h4>
+            <h4 className="text-xs font-bold text-white group-hover:text-emerald-300 transition-colors">Entrada de Doses</h4>
             <p className="text-[10px] text-slate-400">Adicionar doses ou partida</p>
           </div>
         </button>
@@ -183,7 +183,7 @@ export default function GeneticDashboardView({
             {metrics.movementsLast30DaysCount}
           </p>
           <span className="text-[10px] text-slate-400 font-medium">
-            Operações no ledger
+            Operações registradas
           </span>
         </div>
       </div>
@@ -282,7 +282,7 @@ export default function GeneticDashboardView({
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
             <Package className="w-4 h-4 text-slate-400" />
-            Movimentações Recentes do Livro Razão
+            Movimentações Recentes
           </h3>
           <span className="text-[11px] text-slate-400">Últimos registros imutáveis</span>
         </div>

@@ -76,6 +76,17 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
     };
   }, [isOpen, activeFarmId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDownloading) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isDownloading, onClose]);
+
   if (!isOpen) return null;
 
   const handleStartDownload = async () => {
@@ -115,33 +126,41 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="curral-prep-title"
+    >
+      <div className="relative w-full max-w-lg max-h-[90vh] flex flex-col bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 shadow-sm">
+        <div className="shrink-0 flex items-center justify-between p-5 pb-4 border-b border-slate-800 relative z-10">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 shadow-sm shrink-0">
               <DownloadCloud className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-base font-black text-white">Preparar para o Curral</h3>
-              <p className="text-xs text-slate-400">
-                Checklist completo para operar offline • Versão <span className="font-mono text-emerald-400">{APP_VERSION}</span>
+            <div className="min-w-0">
+              <h3 id="curral-prep-title" className="text-base font-black text-white truncate">Preparar para o Curral</h3>
+              <p className="text-xs text-slate-400 truncate">
+                Conferência completa para trabalhar sem internet • Versão <span className="font-mono text-emerald-400">{APP_VERSION}</span>
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isDownloading}
-            className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-all disabled:opacity-30"
+            aria-label="Fechar"
+            className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-all disabled:opacity-30 shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {!downloadResult ? (
-          <div className="space-y-4 py-4">
+          <>
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 custom-scrollbar">
             <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400 flex items-center gap-1.5">
@@ -241,11 +260,11 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </p>
               <div className="grid grid-cols-2 gap-1 text-[10px]">
                 <span>• Fazenda e Estação</span>
-                <span>• Rotas PWA em cache</span>
+                <span>• Telas prontas sem internet</span>
                 <span>• Lotes e matrizes</span>
                 <span>• Partidas/Saldos de sêmen</span>
                 <span>• Reservas ativas</span>
-                <span>• Versão do app ({APP_VERSION})</span>
+                <span>• Versão do sistema ({APP_VERSION})</span>
               </div>
             </div>
 
@@ -270,18 +289,22 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 <span>{errorMsg}</span>
               </div>
             )}
-
+          </div>
+          <div className="shrink-0 p-5 pt-3 border-t border-slate-800">
             <button
+              type="button"
               onClick={handleStartDownload}
               disabled={isDownloading || (!downloadAll && selectedLotIds.length === 0)}
-              className="w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2"
+              className="w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer"
             >
               <DownloadCloud className="w-4 h-4" />
               {isDownloading ? 'Validando e Baixando...' : 'Baixar Dados para o Curral'}
             </button>
           </div>
+          </>
         ) : (
-          <div className="py-4 space-y-4 animate-in zoom-in-95 duration-200">
+          <>
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 custom-scrollbar animate-in zoom-in-95 duration-200">
             <div className="text-center space-y-2">
               <div
                 className={`w-14 h-14 rounded-full mx-auto flex items-center justify-center border shadow-lg ${
@@ -294,7 +317,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
               </div>
 
               <h4 className="text-lg font-black text-white">
-                {downloadResult.ready ? 'Base Local Pronta!' : 'Preparo Parcial'}
+                {downloadResult.ready ? 'Pronto para o Curral!' : 'Preparo Parcial'}
               </h4>
               <p className="text-xs text-slate-400 max-w-sm mx-auto">
                 {downloadResult.ready
@@ -335,7 +358,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Rotas PWA em cache:</span>
+                <span className="text-slate-400">Telas prontas sem internet:</span>
                 <span className={downloadResult.routesCached ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                   {downloadResult.routesCached
                     ? `OK (${downloadResult.cachedRoutesCount}/${downloadResult.requiredRoutesCount})`
@@ -343,13 +366,13 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Lotes na base local:</span>
+                <span className="text-slate-400">Lotes salvos no aparelho:</span>
                 <span className={downloadResult.lotsCount > 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                   {downloadResult.lotsCount} lote(s)
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Matrizes na base local:</span>
+                <span className="text-slate-400">Matrizes salvas no aparelho:</span>
                 <span className={downloadResult.animalsCount > 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                   {downloadResult.animalsCount} matriz(es)
                 </span>
@@ -369,7 +392,7 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Versão do app:</span>
+                <span className="text-slate-400">Versão do sistema:</span>
                 <span className="font-mono text-slate-200">{downloadResult.appVersion}</span>
               </div>
             </div>
@@ -395,19 +418,22 @@ export default function CurralPrepModal({ isOpen, onClose }: CurralPrepModalProp
                 </ul>
               </div>
             )}
-
+          </div>
+          <div className="shrink-0 p-5 pt-3 border-t border-slate-800">
             <button
+              type="button"
               onClick={() => {
                 setDownloadResult(null);
                 onClose();
               }}
-              className={`w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 transition-all shadow-lg ${
+              className={`w-full py-3 px-4 rounded-2xl font-bold text-sm text-slate-950 transition-all shadow-lg cursor-pointer ${
                 downloadResult.ready ? 'bg-emerald-400 hover:bg-emerald-300' : 'bg-amber-400 hover:bg-amber-300'
               }`}
             >
               {downloadResult.ready ? 'Pronto para o Campo!' : 'Entendi (Preparo Parcial)'}
             </button>
           </div>
+          </>
         )}
       </div>
     </div>

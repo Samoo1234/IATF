@@ -77,7 +77,7 @@ export default function MovementsLedgerView({
         movementType: selectedType || undefined,
       });
       if (error) {
-        setExportError(`Erro ao exportar livro razão completo: ${error}`);
+        setExportError(`Erro ao exportar extrato completo: ${error}`);
         return;
       }
       const s = search.toLowerCase().trim();
@@ -180,7 +180,7 @@ export default function MovementsLedgerView({
           className="bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer transition-colors shrink-0"
         >
           {exportingAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" /> : <Download className="w-3.5 h-3.5 text-emerald-400" />}
-          {exportingAll ? 'Exportando tudo...' : 'Exportar Livro Razão'}
+          {exportingAll ? 'Exportando tudo...' : 'Exportar Extrato'}
         </button>
       </div>
 
@@ -212,7 +212,7 @@ export default function MovementsLedgerView({
               {filteredMovements.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-slate-400 font-sans">
-                    Nenhuma movimentação encontrada no livro razão.
+                    Nenhuma movimentação encontrada no extrato.
                   </td>
                 </tr>
               ) : (

@@ -1457,10 +1457,10 @@ export default function LotsPage() {
       {loading ? (
         <div className="flex items-center justify-center py-16 text-slate-400 gap-3">
           <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
-          Carregando lotes do Supabase...
+          Carregando lotes...
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {filteredLots.map((lot) => {
             const statusInfo = STATUS_LABELS[lot.status] ?? STATUS_LABELS['planejado'];
             const progress = computeLotProgress(lot, managementEvents, protocols);
@@ -1791,18 +1791,8 @@ export default function LotsPage() {
                   </div>
                 )}
 
-                {/* Ações rápidas do card: Abrir Lote, Manejo Coletivo e DG explícito */}
+                {/* Ações rápidas do card: 1 ação primária + ações secundárias */}
                 <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleSelectLot(lot.id);
-                    }}
-                    className="flex-1 min-w-24 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
-                  >
-                    Abrir Lote
-                  </button>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1812,7 +1802,7 @@ export default function LotsPage() {
                       const targetStep = validSteps.find((s) => s === currentUpper) || 'D9';
                       void handleOpenLotBatchStep(lot.id, targetStep);
                     }}
-                    className="flex-1 min-w-28 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition-colors cursor-pointer"
+                    className="flex-1 min-w-32 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold transition-colors cursor-pointer"
                   >
                     Manejo Coletivo
                   </button>
@@ -1822,9 +1812,19 @@ export default function LotsPage() {
                       e.stopPropagation();
                       void handleOpenLotBatchStep(lot.id, 'DG');
                     }}
-                    className="flex-1 min-w-24 px-2.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 text-[11px] font-bold transition-colors cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Registrar DG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSelectLot(lot.id);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Abrir Ficha
                   </button>
                 </div>
               </div>
@@ -2144,31 +2144,7 @@ export default function LotsPage() {
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {vaziaAnimalsInSelectedLot.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleOpenResyncModal}
-                      className="bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-bold px-3 py-1.5 rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                      title="Ressincronizar matrizes vazias (2ª IATF)"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      Ressincronizar Vazias ({vaziaAnimalsInSelectedLot.length})
-                    </button>
-                  )}
-
-                  {lotAnimals.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleOpenBatchManagement('D9');
-                      }}
-                      className="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold px-3 py-1.5 rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                      title="Gerar ação em lote para todas as matrizes"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                      Ação em Lote ({lotAnimals.length})
-                    </button>
-                  )}
+                  {/* Ações de Ressincronização e Manejo Coletivo ficam no bloco principal logo acima (sem duplicação) */}
 
                   <button
                     onClick={openAddModal}
@@ -3191,7 +3167,7 @@ export default function LotsPage() {
                 return (
                   <div className="bg-emerald-950/30 border border-emerald-500/20 rounded-xl p-3 text-xs text-slate-300 space-y-1">
                     <p className="font-semibold text-emerald-400 text-[11px] uppercase tracking-wider">
-                      Datas Calculadas Automaticamente (RN-04)
+                      Datas Calculadas pelo Protocolo
                     </p>
                     <div className="grid grid-cols-3 gap-2 mt-2">
                       <div className="text-center">

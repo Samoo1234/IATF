@@ -180,7 +180,7 @@ export default function DashboardPage() {
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="flex items-center gap-3 text-slate-400">
           <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
-          <span className="text-lg font-medium">Carregando dados do Supabase...</span>
+          <span className="text-lg font-medium">Carregando dados do sistema...</span>
         </div>
       </div>
     );
@@ -253,10 +253,7 @@ export default function DashboardPage() {
       {/* Header Banner */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-linear-to-r from-slate-900 via-slate-800 to-emerald-950/60 p-6 rounded-2xl border border-slate-800 shadow-xl">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-            Painel de Controle Reprodutivo IATF
-          </h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-400 mt-1">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
             <span>Estação Reprodutiva <span className="text-emerald-400 font-semibold">{activeSeason?.name || 'Ativa'}</span></span>
             <span>•</span>
             <span className="font-semibold text-slate-200">
@@ -265,11 +262,11 @@ export default function DashboardPage() {
             <span>•</span>
             <span className="inline-flex items-center gap-1 text-xs text-amber-300 font-semibold bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
               <Package className="w-3 h-3 text-amber-400" />
-              {totalSemenAvailable.toLocaleString('pt-BR')} doses em estoque
+              {totalSemenAvailable.toLocaleString('pt-BR')} {totalSemenAvailable === 1 ? 'dose' : 'doses'} em estoque
             </span>
             <span className="inline-flex items-center gap-1 text-xs text-emerald-500 font-semibold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full ml-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse" />
-              Supabase Live
+              Conectado
             </span>
           </div>
         </div>
@@ -320,7 +317,7 @@ export default function DashboardPage() {
       {reproMetricsError && (
         <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Erro ao consultar métricas reprodutivas do servidor (fn_get_reproductive_metrics): {reproMetricsError}</span>
+          <span>Não foi possível carregar os indicadores reprodutivos: {reproMetricsError}</span>
         </div>
       )}
 
@@ -345,10 +342,10 @@ export default function DashboardPage() {
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>
                 {totalDiagnoses > 0
-                  ? `${totalPregnancies} prenhas / ${totalDiagnoses} diagnosticadas`
+                  ? `${totalPregnancies} ${totalPregnancies === 1 ? 'prenha' : 'prenhas'} / ${totalDiagnoses} ${totalDiagnoses === 1 ? 'diagnosticada' : 'diagnosticadas'}`
                   : totalInseminations > 0
-                    ? `${totalInseminations} inseminadas (aguardando DG)`
-                    : `${totalParticipations} participações em sincronização`}
+                    ? `${totalInseminations} ${totalInseminations === 1 ? 'inseminada' : 'inseminadas'} (aguardando DG)`
+                    : `${totalParticipations} ${totalParticipations === 1 ? 'participação' : 'participações'} em sincronização`}
               </span>
             </p>
           </div>
@@ -367,9 +364,9 @@ export default function DashboardPage() {
               {reproMetrics || metrics ? totalUniqueAnimals : '—'}
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              <strong className="text-slate-200">{totalParticipations}</strong> participações em{' '}
-              <strong className="text-slate-200">{activeLotsCount}</strong> lotes
-              {effectiveUnassignedSeasonLots > 0 ? ` • ${effectiveUnassignedSeasonLots} lote(s) sem estação fora do recorte` : ''}
+              <strong className="text-slate-200">{totalParticipations}</strong> {totalParticipations === 1 ? 'participação' : 'participações'} em{' '}
+              <strong className="text-slate-200">{activeLotsCount}</strong> {activeLotsCount === 1 ? 'lote' : 'lotes'}
+              {effectiveUnassignedSeasonLots > 0 ? ` • ${effectiveUnassignedSeasonLots} ${effectiveUnassignedSeasonLots === 1 ? 'lote sem estação fora' : 'lotes sem estação fora'} do recorte` : ''}
             </p>
           </div>
         </div>
@@ -409,7 +406,7 @@ export default function DashboardPage() {
               {deviceLosses} <span className="text-sm font-normal text-slate-400">dispositivos</span>
             </div>
             <p className="text-xs text-amber-400 mt-1">
-              {totalParticipations > 0 ? `${((deviceLosses / totalParticipations) * 100).toFixed(2)}% taxa de perda (fonte única)` : 'Sem participações no escopo'}
+              {totalParticipations > 0 ? `${((deviceLosses / totalParticipations) * 100).toFixed(2).replace('.', ',')}% taxa de perda` : 'Sem participações no período'}
             </p>
           </div>
         </div>
@@ -495,10 +492,10 @@ export default function DashboardPage() {
                         </div>
                         <span className="text-xs text-slate-400">
                           {totalDiagnosed > 0
-                            ? `${totalPregnancies} prenhas / ${totalDiagnosed} diagnosticadas • ${totalLots} lotes`
+                            ? `${totalPregnancies} ${totalPregnancies === 1 ? 'prenha' : 'prenhas'} / ${totalDiagnosed} ${totalDiagnosed === 1 ? 'diagnosticada' : 'diagnosticadas'} • ${totalLots} ${totalLots === 1 ? 'lote' : 'lotes'}`
                             : totalInseminated > 0
-                              ? `${totalInseminated} inseminadas (aguardando DG) • ${totalLots} lotes`
-                              : `${totalWorked} participações • ${totalLots} lotes`}
+                              ? `${totalInseminated} ${totalInseminated === 1 ? 'inseminada' : 'inseminadas'} (aguardando DG) • ${totalLots} ${totalLots === 1 ? 'lote' : 'lotes'}`
+                              : `${totalWorked} ${totalWorked === 1 ? 'participação' : 'participações'} • ${totalLots} ${totalLots === 1 ? 'lote' : 'lotes'}`}
                         </span>
                       </div>
                     </div>
@@ -524,7 +521,7 @@ export default function DashboardPage() {
                         }}
                         className="font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer transition-colors"
                       >
-                        <span>{isSelected ? 'Workflow Ativo no Painel' : 'Abrir Workflow desta Fazenda'}</span>
+                        <span>{isSelected ? 'Acompanhamento Ativo no Painel' : 'Abrir Acompanhamento desta Fazenda'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -595,7 +592,7 @@ export default function DashboardPage() {
                   <div className="pt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span>{farm.technical_responsible || 'Responsável Técnico'}</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1 hover:underline">
-                      Ver Workflow <ArrowRight className="w-3 h-3" />
+                      Ver Acompanhamento <ArrowRight className="w-3 h-3" />
                     </span>
                   </div>
                 </div>
@@ -613,7 +610,7 @@ export default function DashboardPage() {
               <div className="flex items-center gap-2">
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold border border-emerald-500/30 flex items-center gap-1">
                   <Sparkles className="w-3 h-3" />
-                  Workflow Ativo
+                  Em Acompanhamento
                 </span>
                 <h3 className="text-xl font-bold text-white tracking-tight">
                   {selectedFarm.name}

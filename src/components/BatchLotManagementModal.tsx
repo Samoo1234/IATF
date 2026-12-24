@@ -902,7 +902,7 @@ export default function BatchLotManagementModal({
 
         if (res.partial) {
           setErrorMsg(
-            `IA parcial: ${res.consumed_count || 0} consumida(s), ${res.idempotent_count || 0} idempotente(s), ${res.blocked_count || 0} bloqueada(s). ${res.error || ''}`
+            `IA parcial: ${res.consumed_count || 0} consumida(s), ${res.idempotent_count || 0} já registrada(s), ${res.blocked_count || 0} bloqueada(s). ${res.error || ''}`
           );
           await onSuccess('IA');
           setSubmitting(false);

@@ -452,7 +452,7 @@ export default function MovementWizard({
               Nova Movimentação de Estoque Genético
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Registro auditável no livro razão imutável com validação atômica de saldo
+              Registro com conferência automática de saldo e histórico
             </p>
           </div>
           <button

@@ -329,15 +329,11 @@ export default function ProtocolsPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-6 rounded-2xl border border-slate-800">
+      {/* Barra superior */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-5 rounded-2xl border border-slate-800">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <ClipboardList className="w-6 h-6 text-emerald-400" />
-            Gestão de Protocolos Reprodutivos
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Definição de protocolos hormonais, cronogramas de manejos (RN-04), dosagens e fármacos aplicados.
+          <p className="text-sm text-slate-400">
+            Definição de protocolos hormonais, cronogramas de manejos, dosagens e fármacos aplicados.
           </p>
         </div>
 
@@ -462,7 +458,10 @@ export default function ProtocolsPage() {
                     <div className="space-y-1 overflow-hidden">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          {protocol.number_of_managements} Manejos
+                          {(() => {
+                            const count = sortedSteps.length || protocol.number_of_managements;
+                            return `${count} ${count === 1 ? 'Etapa' : 'Etapas'}`;
+                          })()}
                         </span>
                         {isArchived ? (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1">

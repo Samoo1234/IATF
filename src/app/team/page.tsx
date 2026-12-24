@@ -26,6 +26,12 @@ export default function TeamPage() {
   const [role, setRole] = useState<'admin' | 'veterinarian' | 'operator' | 'viewer'>('operator');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'status'; member: TeamMember; newStatus: 'active' | 'inactive' }
+    | { kind: 'role'; member: TeamMember; newRole: string }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   // Carrega membros
   const loadMembers = async () => {
@@ -92,8 +98,14 @@ export default function TeamPage() {
     }
   };
 
-  const handleToggleStatus = async (member: TeamMember) => {
-    const newStatus = member.status === 'active' ? 'inactive' : 'active';
+  const ROLE_LABELS: Record<string, string> = {
+    admin: 'Administrador',
+    veterinarian: 'Veterinário / RT',
+    operator: 'Operador de Curral',
+    viewer: 'Somente Leitura',
+  };
+
+  const executeToggleStatus = async (member: TeamMember, newStatus: 'active' | 'inactive') => {
     const response = await fetch('/api/team/members', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -112,7 +124,7 @@ export default function TeamPage() {
     }
   };
 
-  const handleChangeRole = async (memberId: string, newRole: string) => {
+  const executeChangeRole = async (memberId: string, newRole: string) => {
     const response = await fetch('/api/team/members', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -128,6 +140,31 @@ export default function TeamPage() {
       } else if (res.error) {
         setFeedback({ type: 'error', message: res.error });
       }
+    }
+  };
+
+  const handleToggleStatus = (member: TeamMember) => {
+    const newStatus = member.status === 'active' ? 'inactive' : 'active';
+    setConfirmAction({ kind: 'status', member, newStatus });
+  };
+
+  const handleChangeRole = (member: TeamMember, newRole: string) => {
+    if (member.role === newRole) return;
+    setConfirmAction({ kind: 'role', member, newRole });
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmAction) return;
+    setConfirmBusy(true);
+    try {
+      if (confirmAction.kind === 'status') {
+        await executeToggleStatus(confirmAction.member, confirmAction.newStatus);
+      } else {
+        await executeChangeRole(confirmAction.member.id, confirmAction.newRole);
+      }
+      setConfirmAction(null);
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -182,14 +219,10 @@ export default function TeamPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-linear-to-r from-slate-900 via-slate-800 to-emerald-950/60 p-6 rounded-2xl border border-slate-800 shadow-xl">
+      {/* Barra superior */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-linear-to-r from-slate-900 via-slate-800 to-emerald-950/60 p-5 rounded-2xl border border-slate-800 shadow-xl">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-            <Users className="w-6 h-6 text-emerald-400" />
-            Gestão de Equipe & Usuários
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-slate-400">
             Convide colaboradores por e-mail (administrador, veterinário, operador ou somente leitura). Cada usuário define a própria senha ao aceitar o convite.
           </p>
         </div>
@@ -339,7 +372,7 @@ export default function TeamPage() {
                         {/* Selector de Função Rápida */}
                         <select
                           value={member.role}
-                          onChange={(e) => handleChangeRole(member.id, e.target.value)}
+                          onChange={(e) => handleChangeRole(member, e.target.value)}
                           className="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-emerald-500 cursor-pointer"
                         >
                           <option value="admin">Administrador</option>
@@ -535,6 +568,74 @@ export default function TeamPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação para Mudança de Papel ou Inativação */}
+      {confirmAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar alteração na equipe"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-base font-bold text-white">
+                {confirmAction.kind === 'status'
+                  ? confirmAction.newStatus === 'inactive'
+                    ? 'Confirmar inativação de acesso'
+                    : 'Confirmar reativação de acesso'
+                  : 'Confirmar mudança de permissão'}
+              </h3>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setConfirmAction(null)}
+                disabled={confirmBusy}
+                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {confirmAction.kind === 'status' ? (
+                <>
+                  Deseja {confirmAction.newStatus === 'inactive' ? <strong>inativar</strong> : <strong>reativar</strong>} o acesso de{' '}
+                  <strong className="text-white">{confirmAction.member.display_name || confirmAction.member.email}</strong>?
+                </>
+              ) : (
+                <>
+                  Deseja alterar a permissão de{' '}
+                  <strong className="text-white">{confirmAction.member.display_name || confirmAction.member.email}</strong> de{' '}
+                  <strong>{ROLE_LABELS[confirmAction.member.role] || confirmAction.member.role}</strong> para{' '}
+                  <strong className="text-emerald-400">{ROLE_LABELS[confirmAction.newRole] || confirmAction.newRole}</strong>?
+                </>
+              )}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                disabled={confirmBusy}
+                className="px-4 py-2 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmAction()}
+                disabled={confirmBusy}
+                className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                  confirmAction.kind === 'status' && confirmAction.newStatus === 'inactive'
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                }`}
+              >
+                {confirmBusy ? 'Salvando...' : 'Confirmar'}
+              </button>
+            </div>
           </div>
         </div>
       )}

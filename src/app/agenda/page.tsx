@@ -306,6 +306,10 @@ export default function AgendaPage() {
   // Concluir Manejo
   const handleCompleteSubmit = async () => {
     if (!selectedEvent) return;
+    if (selectedEvent.id.startsWith('derived-')) {
+      showToast('Data prevista do lote: abra o lote para registrar a execução.');
+      return;
+    }
     setCompleting(true);
     try {
       const ok = await completeManagementEvent(
@@ -329,6 +333,10 @@ export default function AgendaPage() {
 
   // Excluir Manejo
   const handleDeleteEvent = async (id: string) => {
+    if (id.startsWith('derived-')) {
+      showToast('Data prevista do lote: altere as datas diretamente no lote.');
+      return;
+    }
     if (!confirm('Deseja realmente remover este manejo agendado?')) return;
     const ok = await deleteManagementEvent(id);
     if (ok) {
@@ -343,6 +351,11 @@ export default function AgendaPage() {
   // Confirmar e Executar Reagendamento (Drag & Drop ou Manual)
   const handleExecuteReschedule = async () => {
     if (!rescheduleTarget) return;
+    if (rescheduleTarget.event.id.startsWith('derived-')) {
+      setRescheduleTarget(null);
+      showToast('Data prevista do lote: altere as datas diretamente no lote.');
+      return;
+    }
     setRescheduling(true);
     try {
       const res = await rescheduleManagementEvent({
@@ -429,9 +442,65 @@ export default function AgendaPage() {
     return days;
   }, [year, month]);
 
+  // Derivar manejos previstos a partir das datas dos lotes quando ainda não houver evento em management_events
+  const effectiveEvents = useMemo<ManagementEvent[]>(() => {
+    const existingKeys = new Set<string>();
+    for (const ev of events) {
+      if (ev.lot_id && ev.step_code) {
+        existingKeys.add(`${ev.lot_id}::${ev.step_code.toUpperCase()}`);
+      }
+    }
+
+    const derived: ManagementEvent[] = [];
+    for (const lot of lots) {
+      if (!lot.start_date) continue;
+      const baseFarm = farms.find((f) => f.id === lot.farm_id);
+      const farmRef = { id: lot.farm_id, name: lot.farm_name || baseFarm?.name || 'Fazenda' };
+      const lotInfo = {
+        code: lot.code,
+        farm_id: lot.farm_id,
+        farms: farmRef,
+      };
+
+      const candidates: Array<{ code: string; name: string; date: string | null }> = [
+        { code: 'D0', name: 'D0 — Início / Implante (previsto pelo lote)', date: lot.start_date },
+        { code: 'IA', name: 'IA — Inseminação Artificial (previsto pelo lote)', date: lot.ia_planned_date },
+        { code: 'DG', name: 'DG — Diagnóstico de Gestação (previsto pelo lote)', date: lot.dg_planned_date },
+      ];
+
+      for (const c of candidates) {
+        if (!c.date) continue;
+        const key = `${lot.id}::${c.code}`;
+        if (existingKeys.has(key)) continue;
+        derived.push({
+          id: `derived-${lot.id}-${c.code}`,
+          farm_id: lot.farm_id,
+          lot_id: lot.id,
+          title: `${c.code} • ${lot.code}`,
+          event_type: 'lote',
+          step_code: c.code,
+          step_name: c.name,
+          planned_date: c.date,
+          execution_date: null,
+          start_time: null,
+          end_time: null,
+          animals_worked_count: lot.worked_qty || 0,
+          losses_count: 0,
+          responsible_name: lot.responsible_name || null,
+          status: 'pendente',
+          notes: 'Data prevista a partir do cadastro do lote.',
+          iatf_lots: lotInfo,
+          farms: farmRef,
+        });
+      }
+    }
+
+    return [...events, ...derived];
+  }, [events, lots, farms]);
+
   // Filtragem dos eventos
   const filteredEvents = useMemo(() => {
-    return events.filter(ev => {
+    return effectiveEvents.filter(ev => {
       const isAvulso = ev.event_type === 'avulso' || !ev.lot_id;
 
       // Filtro de etapa ou tipo
@@ -465,7 +534,16 @@ export default function AgendaPage() {
 
       return true;
     });
-  }, [events, filterStep, filterStatus, searchQuery]);
+  }, [effectiveEvents, filterStep, filterStatus, searchQuery]);
+
+  const nearestOtherMonthEvent = useMemo(() => {
+    const currentMonthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+    const others = filteredEvents.filter((ev) => !ev.planned_date.startsWith(currentMonthPrefix));
+    if (others.length === 0) return null;
+    const sorted = [...others].sort((a, b) => a.planned_date.localeCompare(b.planned_date));
+    const upcoming = sorted.find((ev) => ev.planned_date >= todayStr);
+    return upcoming || sorted[sorted.length - 1];
+  }, [filteredEvents, year, month, todayStr]);
 
   // Agrupamento de eventos por data
   const eventsByDate = useMemo(() => {
@@ -521,14 +599,14 @@ export default function AgendaPage() {
                 <Calendar className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-xl font-bold text-white flex items-center gap-2">
-                  Agenda Integrada de Manejos
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  Visão Mensal
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    Visão Mensal
+                    {formattedMonthYear}
                   </span>
-                </h1>
+                </h2>
                 <p className="text-xs text-slate-400">
-                  Planejamento unificado de protocolos e serviços de campo entre todas as fazendas.
+                  Planejamento de protocolos e serviços de campo com datas previstas dos lotes.
                 </p>
               </div>
             </div>
@@ -739,6 +817,40 @@ export default function AgendaPage() {
           <span>Atualizar</span>
         </button>
       </div>
+
+      {/* Banner honesto quando o mês exibido não tem manejos */}
+      {!loading && monthStats.total === 0 && (
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5 text-slate-300">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            {nearestOtherMonthEvent ? (
+              <span>
+                Nenhum manejo previsto em <strong>{formattedMonthYear}</strong>. Há{' '}
+                <strong>{filteredEvents.length}</strong> manejo(s) registrado(s) ou previsto(s) em outros meses.
+              </span>
+            ) : (
+              <span>
+                Ainda não há lotes ou manejos agendados para esta fazenda. Crie um lote ou agende um manejo.
+              </span>
+            )}
+          </div>
+          {nearestOtherMonthEvent && (
+            <button
+              type="button"
+              onClick={() => {
+                const parsed = new Date(`${nearestOtherMonthEvent.planned_date}T00:00:00`);
+                if (!Number.isNaN(parsed.getTime())) setCurrentDate(parsed);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <span>
+                Ir para {formatDateBR(nearestOtherMonthEvent.planned_date)} ({nearestOtherMonthEvent.iatf_lots?.code || nearestOtherMonthEvent.step_code})
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 4. Grade do Calendário Mensal */}
       <div className="glass-card bg-slate-900/90 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
