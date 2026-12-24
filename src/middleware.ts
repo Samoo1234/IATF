@@ -124,6 +124,17 @@ export async function middleware(request: NextRequest) {
         url.searchParams.set('error', 'forbidden');
         return NextResponse.redirect(url);
       }
+
+      // Admin com MFA TOTP configurado precisa concluir segundo fator (aal2)
+      if (activeMember.role === 'admin') {
+        const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aalData?.nextLevel === 'aal2' && aalData?.currentLevel !== 'aal2') {
+          const url = request.nextUrl.clone();
+          url.pathname = '/login';
+          url.searchParams.set('mfa', 'required');
+          return NextResponse.redirect(url);
+        }
+      }
     } catch {
       const url = request.nextUrl.clone();
       url.pathname = '/login';
@@ -134,7 +145,13 @@ export async function middleware(request: NextRequest) {
 
   // Redirecionar usuário já autenticado tentando acessar /login para a página inicial
   const loginErrorParam = request.nextUrl.searchParams.get('error');
-  if (user && isLoginPage && !['inactive', 'no_membership', 'auth_check_failed'].includes(loginErrorParam || '')) {
+  const mfaParam = request.nextUrl.searchParams.get('mfa');
+  if (
+    user &&
+    isLoginPage &&
+    mfaParam !== 'required' &&
+    !['inactive', 'no_membership', 'auth_check_failed'].includes(loginErrorParam || '')
+  ) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     const redirectResponse = NextResponse.redirect(url);

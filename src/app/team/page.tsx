@@ -12,6 +12,7 @@ import {
   toggleTeamMemberStatus, 
   type TeamMember 
 } from '@/lib/db';
+import AdminMfaCard from '@/components/team/AdminMfaCard';
 
 export default function TeamPage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -238,6 +239,9 @@ export default function TeamPage() {
           <span>Convidar Colaborador</span>
         </button>
       </div>
+
+      {/* Verificação em Duas Etapas (MFA/TOTP) e Recuperação */}
+      <AdminMfaCard />
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">

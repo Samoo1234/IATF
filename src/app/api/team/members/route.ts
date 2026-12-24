@@ -1,6 +1,7 @@
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { checkRateLimit, jsonNoStore, parseJsonWithLimit } from '@/lib/apiSecurity';
+import { evaluateAdminMfaAccess } from '@/lib/adminMfaGuard';
 
 const ALLOWED_ROLES = new Set(['admin', 'veterinarian', 'operator', 'viewer']);
 
@@ -41,6 +42,26 @@ async function requireActiveAdmin() {
     return {
       error: jsonNoStore(
         { success: false, error: 'Apenas administradores ativos podem gerenciar a equipe.' },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  const mfaCheck = evaluateAdminMfaAccess({
+    currentLevel: aalData?.currentLevel,
+    nextLevel: aalData?.nextLevel,
+    enforceAlways: process.env.ENFORCE_ADMIN_MFA === 'true',
+  });
+
+  if (!mfaCheck.allowed) {
+    return {
+      error: jsonNoStore(
+        {
+          success: false,
+          mfaRequired: true,
+          error: mfaCheck.reason || 'Autenticação em dois fatores (MFA/aal2) obrigatória.',
+        },
         { status: 403 }
       ),
     };

@@ -20,7 +20,7 @@ import {
   type SyncConflictItem
 } from './offlineDb';
 
-export const APP_VERSION = '2026.12.23-p6.5';
+export const APP_VERSION = '2026.12.23-p6.6';
 
 export interface SyncState {
   isOnline: boolean;

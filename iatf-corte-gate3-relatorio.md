@@ -1,0 +1,81 @@
+# Relatório — Corte IATF Gate 3: MFA, SMTP, VAPID, Login Fechado e Headers (STAGING)
+
+- **Data:** 24/12/2026
+- **Branch Git:** `staging`
+- **Commit inicial:** `3bf3258`
+- **Supabase acessível (MCP):** `jqdfurmccmshsilwldnh` (**STAGING**)
+- **Preview Vercel:** `iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`
+- **Confirmação explícita de isolamento de produção:** **PRODUÇÃO (`skjllqqdhtbrwspwxgqe`), `iatf-seven.vercel.app` e branch `main` NÃO foram conectadas, lidas, alteradas, migradas ou promovidas.** `git diff supabase/` vazio. Nenhuma senha, segredo ou chave privada consta neste relatório.
+
+---
+
+## 1. Auditoria `arquivo:linha` Antes de Editar
+
+| Frente | Localização (`arquivo:linha`) | Estado encontrado antes da edição |
+|---|---|---|
+| **MFA / TOTP / `aal2`** | *(0 ocorrências em `src/`)* | Ausente: não havia desafio TOTP no login, nem guarda `aal2` no servidor/middleware, nem tela de ativação/recuperação para admin. |
+| **SMTP / Convite** | `src/app/api/team/members/route.ts:89` (`admin.auth.admin.inviteUserByEmail`) | Fluxo invite-only implementado no backend; consulta real `GET /auth/v1/settings` no staging retornou `"mailer_autoconfirm": true`. |
+| **VAPID / Web-Push / Cron** | `src/lib/pushServer.ts:1,15-28,102`; `src/app/api/cron/agenda-alerts/route.ts:3,6,16,28-29,145`; `src/app/api/push/test/route.ts:3,6,12-13,97`; `src/components/AgendaPushAlertButton.tsx:84-86`; `vercel.json:1-8` | Cron protegido por `timingSafeSecretEqual(bearerToken, cronSecret)`; envio de push exige `NEXT_PUBLIC_VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` reais. |
+| **Cadastro público (`signUp`)** | `src/app/login/page.tsx` (`0` chamadas `signUp`) | UI só permite login por e-mail/senha; **porém** `GET https://jqdfurmccmshsilwldnh.supabase.co/auth/v1/settings` retornou **`"disable_signup": false`** — cadastro público ainda está ligado no Supabase Auth do staging! |
+| **Headers de segurança** | `next.config.mjs:2-37` (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Strict-Transport-Security`); `src/lib/apiSecurity.ts:25` (`X-Content-Type-Options: nosniff`) | Configurados em `next.config.mjs` e nas respostas de API (`jsonNoStore`). |
+
+---
+
+## 2. Estado e Prova Observada por Item do Gate 3
+
+| # | Item | Estado | Prova observada / Bloqueio exato e dono do próximo passo |
+|---|---|---|---|
+| **1** | **MFA admin (TOTP / `aal2`)** | **`PARCIAL` — código e negativa `aal1` provados; ativação ao vivo `NOT EXECUTED`** | **Implementado e testado:** guarda `aal2` no servidor ([adminMfaGuard.ts](file:///f:/IATF/src/lib/adminMfaGuard.ts) + [route.ts](file:///f:/IATF/src/app/api/team/members/route.ts)), redirecionamento `aal1 -> /login?mfa=required` no [middleware.ts](file:///f:/IATF/src/middleware.ts), tela de código 6 dígitos no [page.tsx](file:///f:/IATF/src/app/login/page.tsx), e cartão de ativação/desativação + recuperação documentada em [AdminMfaCard.tsx](file:///f:/IATF/src/components/team/AdminMfaCard.tsx) no `/team`. **Negativa provada (`T11`):** sessão `aal1` com `nextLevel: 'aal2'` → `allowed: false`; sessão `aal1` com `ENFORCE_ADMIN_MFA=true` → `allowed: false`; sessão `aal2` → `allowed: true`. `POST /api/team/members` sem sessão → HTTP **`401`** `{"success":false,"error":"Não autenticado."}`. **Falta (`NOT EXECUTED`, dono: Samoel):** confirmar *MFA → TOTP* habilitado no painel Supabase (`jqdfurmccmshsilwldnh` → *Authentication → Multi-Factor*), ativar TOTP no `/team` do Preview com uma conta admin + app autenticador, validar segundo login real e só então definir `ENFORCE_ADMIN_MFA=true` no Vercel Preview. |
+| **2** | **SMTP de convite real** | **`NOT EXECUTED`** | `src/app/api/team/members/route.ts:89` usa `inviteUserByEmail` sem senha conhecida pelo admin. Não há credenciais SMTP nem e-mail de teste controlado nesta sessão. **Falta (dono: Samoel):** configurar SMTP real em *Supabase Dashboard (`jqdfurmccmshsilwldnh`) → Project Settings → Authentication → SMTP Settings*, adicionar `https://iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app/**` em *Authentication → URL Configuration*, confirmar `SUPABASE_SERVICE_ROLE_KEY` e `NEXT_PUBLIC_APP_URL` no Vercel Preview, e disparar convite real para e-mail de teste. |
+| **3** | **VAPID / Cron push** | **`PARCIAL` — negativa do cron provada (`401`); push real `NOT EXECUTED`** | **Prova HTTP real no build compiled staging:** `GET /api/cron/agenda-alerts` sem header → **`401`** `{"success":false,"error":"Não autorizado."}`; com `Bearer wrong-token` → **`401`** `{"success":false,"error":"Não autorizado."}`. **Falta (`NOT EXECUTED`, dono: Samoel):** gerar par de chaves VAPID, configurar `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e `CRON_SECRET` no Vercel Preview (além de `SUPABASE_SERVICE_ROLE_KEY`), ativar notificação em um navegador real e confirmar recebimento de push de teste. |
+| **4** | **Login fechado (cadastro público desligado)** | **`FAIL` (bloqueado no painel Supabase staging)** | UI `/login` não tem botão/rota de cadastro e o middleware bloqueia usuário sem membership ativa. **Porém**, consulta real `GET https://jqdfurmccmshsilwldnh.supabase.co/auth/v1/settings` retornou **`"disable_signup": false`** e **`"mailer_autoconfirm": true`**. **Próximo passo (dono: Samoel):** em *Supabase Dashboard (`jqdfurmccmshsilwldnh`) → Authentication → Sign In / Providers → Email*, desligar *Allow new users to sign up* (e revisar *Confirm email*) e retestar tentativa direta de signup esperando recusa. |
+| **5** | **Headers de segurança** | **`PARCIAL` — observados em HTTP real do build Next.js; Preview autenticado `NOT EXECUTED`** | **Observado em resposta real `GET http://127.0.0.1:3099/login` (build staging, `HTTP 200`):** ver lista literal abaixo. **Observado na URL do Preview Vercel sem SSO:** `HTTP 302` (Deployment Protection redireciona para `vercel.com/sso-api`) trazendo `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Frame-Options: DENY`, `X-Robots-Tag: noindex`, `Cache-Control: no-store, max-age=0`. **Falta (`NOT EXECUTED`, dono: Muse/Samoel):** conferir os headers da resposta autenticada do app dentro do Preview Vercel após login SSO. |
+
+### Headers literais observados em `GET /login` (HTTP `200`, build compilado `staging`)
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://fcm.googleapis.com https://*.push.services.mozilla.com https://*.notify.windows.com https://*.push.apple.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+Referrer-Policy: strict-origin-when-cross-origin
+Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+```
+
+---
+
+## 3. Regressão e Verificações Locais
+
+- **Banco staging (`jqdfurmccmshsilwldnh`, somente leitura):**
+  - `fn_get_reproductive_metrics` (`Agropecuária Teste1` / `Fazenda Principal Teste1`): `unique_animals = 3`, `lot_participations = 4`, `pregnant_qty = 1`, `empty_qty = 1`, `diagnosed_qty = 2`, `pregnancy_rate = 50` (`50,0% (1/2)`).
+  - `v_genetic_inventory_available`: `F2-RECHECK` em `F2-RECHECK-BOT`, `quantity_physical = 10`, `quantity_free = 10`, `owner_client_name = null` (Próprio).
+- **`git diff supabase/`:** vazio (zero alteração em schema, RPCs ou dados).
+- **CI local (branch `staging`, `Next.js 15.5.31`):**
+  - `npm run typecheck`: **PASS** (`Exit 0`)
+  - `npm run lint`: **PASS** (`✔ No ESLint warnings or errors`)
+  - `npm test`: **`11/11 PASS`** (inclui `T11`: negativa `aal1` bloqueado quando MFA configurado ou `ENFORCE_ADMIN_MFA=true`)
+  - `npm run build`: **PASS** (`18/18` páginas estáticas geradas, `Compiled successfully in 11.2s`)
+- **Recuperação MFA documentada:** em caso de perda do aparelho autenticador, sem compartilhar senha, o proprietário remove o fator em *Supabase Dashboard → Authentication → Users → [usuário] → MFA Factors* e o admin cadastra um novo TOTP no `/team`.
+
+---
+
+## 4. Arquivos Criados e Alterados
+
+| Arquivo | Ação |
+|---|---|
+| `src/lib/adminMfaGuard.ts` | Novo — avaliação server-side `aal1`/`aal2` (`evaluateAdminMfaAccess`) |
+| `src/components/team/AdminMfaCard.tsx` | Novo — ativação/desativação TOTP com QR Code/chave manual e recuperação documentada |
+| `src/app/api/team/members/route.ts` | Editado — exige `aal2` em `requireActiveAdmin()` (HTTP `403`, `mfaRequired: true`) |
+| `src/middleware.ts` | Editado — exige `aal2` para admin com MFA enrolado e libera `/login?mfa=required` |
+| `src/app/login/page.tsx` | Editado — desafio de 6 dígitos TOTP após senha ou `?mfa=required` |
+| `src/app/team/page.tsx` | Editado — renderiza `<AdminMfaCard />` |
+| `.env.example` | Editado — documenta `ENFORCE_ADMIN_MFA=false` (sem valor real) |
+| `public/sw.js` e `src/lib/offline/syncEngine.ts` | Editados — bump `2026.12.23-p6.6` (`iatf-pwa-v12`) |
+| `tests/critical-rules.test.mjs` | Editado — adiciona `T11` (negativas e positiva de `evaluateAdminMfaAccess`) |
+| `iatf-corte-gate3-relatorio.md` | Novo — este relatório |
+
+---
+
+## 5. Fora de Escopo / Parada
+
+- **Veredito honesto do Gate 3:** **`PARCIAL / AGUARDANDO CONFIGURAÇÕES DE PAINEL DO DONO`** (login público ainda ligado no Auth do staging `disable_signup: false`; SMTP, VAPID e ativação TOTP ao vivo dependem de configuração de painel/chaves pelo dono; conferência autenticada dos headers no Preview Vercel depende de sessão SSO).
+- **Não executados (fora de escopo):** migrations em produção, merge para `main`, deploy de produção, Gate 4 (conflitos de ciclo), Gate 5 (inventário físico/piloto), upgrades major Next/ExcelJS.

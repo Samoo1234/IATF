@@ -280,3 +280,21 @@ test('Correcao de frontend: zero jargao nas telas, modal Escape/rolagem e nav mo
   assert.ok(headerSrc.includes('flex-col xl:flex-row'), 'Header deve quebrar em 2 faixas abaixo de xl para nao truncar em 1024px');
   assert.equal(/<h1[^>]*truncate/.test(headerSrc), false, 'Titulo principal do Header nao deve truncar');
 });
+
+test('MFA admin (aal2): sessao aal1 bloqueada quando TOTP configurado ou ENFORCE_ADMIN_MFA ativo', () => {
+  const mfa = loadTsModule('src/lib/adminMfaGuard.ts');
+  // Negativa 1: admin com MFA enrolado (nextLevel=aal2) tentando agir com aal1 -> BLOQUEADO
+  const r1 = mfa.evaluateAdminMfaAccess({ currentLevel: 'aal1', nextLevel: 'aal2', enforceAlways: false });
+  assert.equal(r1.allowed, false);
+  assert.equal(r1.mfaRequired, true);
+
+  // Negativa 2: admin sem MFA quando ENFORCE_ADMIN_MFA=true -> BLOQUEADO
+  const r2 = mfa.evaluateAdminMfaAccess({ currentLevel: 'aal1', nextLevel: 'aal1', enforceAlways: true });
+  assert.equal(r2.allowed, false);
+  assert.equal(r2.mfaRequired, true);
+
+  // Positiva: admin com aal2 verificado -> PERMITIDO
+  const r3 = mfa.evaluateAdminMfaAccess({ currentLevel: 'aal2', nextLevel: 'aal2', enforceAlways: true });
+  assert.equal(r3.allowed, true);
+  assert.equal(r3.mfaRequired, false);
+});
