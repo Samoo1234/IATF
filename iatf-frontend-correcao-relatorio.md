@@ -121,3 +121,24 @@ Reverter o commit desta correção na branch `staging` (não há migration de ba
 - `npm run typecheck`, `npm run lint`, `npm test` (teste 10 ampliado para `createPortal`, `100dvh`, ausência de títulos duplicados em Lotes/Matrizes e `iatf_sidebar_collapsed_v2`): **PASS** (10/10).
 - Conferência visual no Preview Vercel (`iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`) em altura baixa, 1024px e primeira carga da sidebar: **`NOT EXECUTED`** neste turno — aguardando reconferência do Muse.
 - **Veredito honesto:** **PARCIAL** (código e suíte `PASS`, aguardando reconferência visual do Muse na p6.4).
+
+---
+
+## 7. Adendo Curto p6.5 — Cabeçalho Íntegro em 1024px
+
+### Causa Raiz (Matemática em 1024px)
+- Com sidebar expandida (`w-64 = 256px`), o `<header>` em `1024px` dispõe de `768px` totais (`~720px` úteis após padding).
+- Em 1 linha única, Fazenda (`~195px`) + Estação (`~195px`) + Curral (`~88px`) + badge Online (`~92px`) + ThemeToggle (`~36px`) consumiam `~638px`, sobrando apenas `~82px` para o título (`"Gestão de ..."`, `"Rebanho..."`).
+
+### Correção Aplicada (`src/components/Header.tsx`)
+- Layout responsivo em **2 faixas abaixo de `xl`** (`flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 py-2.5 xl:py-0 xl:h-16`):
+  - **Faixa 1 (`< xl`) / Esquerda (`xl+`):** título `<h1>` **sem `truncate`** (`text-base sm:text-lg font-bold leading-snug`), garantindo `720px` livres para `"Gestão de Lotes de IATF"` e `"Rebanho de Matrizes"` inteiros em `1024px`.
+  - **Faixa 2 (`< xl`) / Direita (`xl+`):** Fazenda (`max-w-48 xl:max-w-40 2xl:max-w-52`), Estação (`max-w-44 xl:max-w-36 2xl:max-w-48`), botão **"Preparar para o curral"** completo já a partir de `md:` (`Curral` apenas em `< md`), `SyncStatusBadge` e `ThemeToggle`, sem espremer nenhum item. Atalhos `Agenda` e `Novo Lote` exibidos somente em `2xl:flex`.
+- **Versão PWA atualizada:** `SW_VERSION = '2026.12.23-p6.5'`, `CACHE_NAME = 'iatf-pwa-v11'` (`public/sw.js`) e `APP_VERSION = '2026.12.23-p6.5'` (`src/lib/offline/syncEngine.ts`).
+- **Teste 10 ampliado (`tests/critical-rules.test.mjs`):** garante `flex-col xl:flex-row` e ausência de `truncate` no `<h1>` do `Header.tsx`.
+
+### Verificação p6.5
+- `git diff supabase/`: **vazio** (`ZERO` mudança em banco, RPCs, cálculos ou dados).
+- `npm run typecheck`, `npm run lint`, `npm test` (10/10): **PASS**.
+- Reconferência visual no Preview Vercel (`1024px` com sidebar expandida em `/lots` e `/animals`): **`NOT EXECUTED`** neste turno — aguardando reconferência do Muse na p6.5.
+- **Veredito honesto:** **PARCIAL** (código e suíte `PASS`, aguardando reconferência visual do Muse na p6.5).

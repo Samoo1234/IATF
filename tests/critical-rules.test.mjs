@@ -275,4 +275,8 @@ test('Correcao de frontend: zero jargao nas telas, modal Escape/rolagem e nav mo
   for (const label of ['Início', 'Lotes', 'Agenda', 'Estoque', 'Relatórios']) {
     assert.ok(shell.includes(`label: '${label}'`), `Nav mobile deve incluir rotulo ${label}`);
   }
+
+  const headerSrc = fs.readFileSync(path.join(root, 'src/components/Header.tsx'), 'utf8');
+  assert.ok(headerSrc.includes('flex-col xl:flex-row'), 'Header deve quebrar em 2 faixas abaixo de xl para nao truncar em 1024px');
+  assert.equal(/<h1[^>]*truncate/.test(headerSrc), false, 'Titulo principal do Header nao deve truncar');
 });
