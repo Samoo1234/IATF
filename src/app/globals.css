@@ -239,9 +239,10 @@ html:not(.dark) * {
     position: static !important;
   }
 
-  /* Mostra somente o container de impressão da Ficha ou Comprovante no topo da página */
+  /* Mostra somente o container de impressão da Ficha, Motor de Relatórios ou Comprovante no topo da página */
   #printable-ficha-final,
-  #printable-receipt {
+  #printable-receipt,
+  #printable-report-engine {
     display: block !important;
     visibility: visible !important;
     position: static !important;
@@ -265,10 +266,25 @@ html:not(.dark) * {
   }
 }
 
-/* Ficha Relatório Final - Forçar fundo branco e texto preto estrito independente do tema */
+/* Ficha Relatório Final e Motor de Relatórios - Forçar fundo branco e texto preto estrito independente do tema */
 #printable-ficha-final {
   background-color: #ffffff !important;
   color: #000000 !important;
+}
+
+@media print {
+  #printable-report-engine,
+  #printable-report-engine * {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
+  }
+
+  #printable-report-engine th,
+  #printable-report-engine tfoot td {
+    background-color: #f1f5f9 !important;
+    color: #000000 !important;
+  }
 }
 
 #printable-ficha-final * {

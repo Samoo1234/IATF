@@ -164,3 +164,56 @@ test('Copy invite-only em /team e sincronismo de versao PWA (sw.js x syncEngine.
   assert.ok(swMatch && appMatch, 'Versoes SW_VERSION e APP_VERSION devem estar definidas');
   assert.equal(swMatch[1], appMatch[1], `Versao SW (${swMatch[1]}) diverge de APP_VERSION (${appMatch[1]})`);
 });
+
+test('Motor de Relatorios Excel: gera .xlsx de 4 familias com 125 linhas sem truncar em 100', async () => {
+  const ExcelJS = require('exceljs');
+  const reportSvc = loadTsModule('src/lib/services/reportEngineService.ts', {
+    '@/lib/supabase/client': { createClient: () => ({ rpc: async () => ({ data: null, error: null }) }) },
+    '@/lib/db': { getCurrentOrgId: async () => 'org-test' },
+  });
+
+  const rows125 = Array.from({ length: 125 }, (_, i) => ({
+    col1: `ITEM-${String(i + 1).padStart(3, '0')}`,
+    col2: i + 1,
+    col3: i % 2 === 0 ? 'Prenha' : 'Vazia',
+  }));
+
+  const families = [
+    { name: 'Matrizes', footer: { col1: 'TOTAL: 125 únicas', col2: 125, col3: '50,4% (63/125)' } },
+    { name: 'Por_Lote', footer: { col1: 'TOTAL (125 lotes)', col2: 125, col3: '50,4% (63/125)' } },
+    { name: 'Por_Fazenda', footer: { col1: 'TOTAL (125 faz.)', col2: 125, col3: '10 próprio / 0 custódia' } },
+    { name: 'Semen_Extrato', footer: { col1: 'TOTAL (125 mov.)', col2: 125, col3: 'Saldo: 10' } },
+  ];
+
+  for (const fam of families) {
+    const buf = await reportSvc.buildReportExcelBuffer({
+      title: `Relatório ${fam.name}`,
+      sheetName: fam.name,
+      fileName: `${fam.name}.xlsx`,
+      metadata: {
+        organization: 'Org Teste',
+        farmLabel: 'Fazenda Teste',
+        periodLabel: 'Estação 2026',
+        emittedAt: '23/12/2026 21:00',
+        emittedBy: 'tester@staging.test',
+      },
+      columns: [
+        { key: 'col1', header: 'Item', width: 20 },
+        { key: 'col2', header: 'Qtd', width: 10, align: 'right' },
+        { key: 'col3', header: 'Status/Resumo', width: 22 },
+      ],
+      rows: rows125,
+      footerRow: fam.footer,
+    });
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    assert.ok(ws, `Aba deve existir para ${fam.name}`);
+    assert.equal(ws.getRow(6).getCell(1).value, 'ITEM-001');
+    assert.equal(ws.getRow(130).getCell(1).value, 'ITEM-125', `${fam.name} não deve truncar em 100 linhas`);
+    assert.equal(ws.getRow(131).getCell(1).value, fam.footer.col1);
+    assert.equal(ws.getRow(131).getCell(2).value, fam.footer.col2);
+    assert.equal(ws.getRow(131).getCell(3).value, fam.footer.col3);
+  }
+});

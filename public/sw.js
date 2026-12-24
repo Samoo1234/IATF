@@ -1,5 +1,5 @@
-const SW_VERSION = '2026.12.23-p6.1';
-const CACHE_NAME = 'iatf-pwa-v7';
+const SW_VERSION = '2026.12.23-p6.2';
+const CACHE_NAME = 'iatf-pwa-v8';
 
 const STATIC_PRECACHE = [
   '/',

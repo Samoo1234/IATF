@@ -47,14 +47,15 @@ import {
 } from 'recharts';
 import { exportRowsToExcel } from '@/lib/excelUtils';
 import FichaRelatorioFinalView from '@/components/FichaRelatorioFinalView';
+import ReportEngineView from '@/components/reports/ReportEngineView';
 
-type ReportTab = 'ficha_final' | 'lote_categoria' | 'comparativo_categoria' | 'lotes_geral' | 'semen';
+type ReportTab = 'motor_relatorios' | 'ficha_final' | 'lote_categoria' | 'comparativo_categoria' | 'lotes_geral' | 'semen';
 
 export default function ReportsPage() {
   const { farms, activeFarmId } = useActiveFarm();
   const { seasons, activeSeasonId, activeSeason } = useActiveSeason();
 
-  const [activeTab, setActiveTab] = useState<ReportTab>('ficha_final');
+  const [activeTab, setActiveTab] = useState<ReportTab>('motor_relatorios');
   const [loading, setLoading] = useState(true);
 
   // Filtros de seleção
@@ -354,30 +355,32 @@ export default function ReportsPage() {
           </div>
         </div>
 
-        {/* Botões de Ação: Excel e Imprimir / PDF */}
-        <div className="flex items-center gap-2.5 self-start md:self-auto">
-          <button
-            onClick={handleExportExcel}
-            className="bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold px-3.5 py-2 rounded-xl border border-slate-700 text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
-            title="Exportar dados da visualização atual para planilha Excel"
-          >
-            <Download className="w-4 h-4 text-emerald-400" />
-            <span>Exportar Excel (.xlsx)</span>
-          </button>
+        {/* Botões de Ação: Excel e Imprimir / PDF (ocultos no Motor, pois ele tem barra própria com RBAC) */}
+        {activeTab !== 'motor_relatorios' && (
+          <div className="flex items-center gap-2.5 self-start md:self-auto">
+            <button
+              onClick={handleExportExcel}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold px-3.5 py-2 rounded-xl border border-slate-700 text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
+              title="Exportar dados da visualização atual para planilha Excel"
+            >
+              <Download className="w-4 h-4 text-emerald-400" />
+              <span>Exportar Excel (.xlsx)</span>
+            </button>
 
-          <button
-            onClick={() => window.print()}
-            className="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
-            title="Imprimir ou salvar relatório oficial em PDF"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir / PDF Oficial</span>
-          </button>
-        </div>
+            <button
+              onClick={() => window.print()}
+              className="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md"
+              title="Imprimir ou salvar relatório oficial em PDF"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Imprimir / PDF Oficial</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* 2. Barra de Filtros Globais */}
-      <div className="glass-card bg-slate-900/60 p-4 rounded-2xl border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs print:hidden">
+      {/* 2. Barra de Filtros Globais (oculta no Motor, que possui filtros universais próprios) */}
+      <div className={activeTab === 'motor_relatorios' ? 'hidden print:hidden' : 'glass-card bg-slate-900/60 p-4 rounded-2xl border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs print:hidden'}>
         {/* Seletor de Fazenda */}
         <div>
           <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 mb-1">
@@ -450,8 +453,8 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {/* 3. Cards de KPIs e Destaques Zootécnicos */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 print:hidden">
+      {/* 3. Cards de KPIs e Destaques Zootécnicos (ocultos no Motor, pois cada relatório exibe totais no rodapé) */}
+      <div className={activeTab === 'motor_relatorios' ? 'hidden print:hidden' : 'grid grid-cols-2 md:grid-cols-5 gap-3 print:hidden'}>
         {/* Matrizes Sincronizadas */}
         <div className="glass-card bg-slate-900/90 p-4 rounded-2xl border border-slate-800 space-y-1">
           <div className="flex items-center justify-between text-slate-400 text-[10px] uppercase font-bold tracking-wider">
@@ -520,8 +523,9 @@ export default function ReportsPage() {
       </div>
 
       {/* 4. Abas de Navegação */}
-      <div className="flex space-x-2 border-b border-slate-800 pb-2 print:hidden">
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-2 print:hidden">
         {[
+          { id: 'motor_relatorios' as const, label: 'Motor de Relatórios (Fonte Única)', icon: FileText },
           { id: 'ficha_final' as const, label: 'Ficha Relatório Final (DG / Campo)', icon: FileText },
           { id: 'lote_categoria' as const, label: 'Desempenho por Lote × Categoria', icon: Layers },
           { id: 'comparativo_categoria' as const, label: 'Comparativo por Categoria', icon: BarChart3 },
@@ -549,6 +553,7 @@ export default function ReportsPage() {
         <div className="border-b border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 print:hidden">
           <div>
             <h2 className="text-base font-extrabold text-white uppercase tracking-wider">
+              {activeTab === 'motor_relatorios' && 'Motor de Relatórios Unificado — Matrizes, Lotes, Fazendas e Sêmen'}
               {activeTab === 'ficha_final' && 'Ficha de Relatório Final de Campo (DG / Diagnóstico de Gestação)'}
               {activeTab === 'lote_categoria' && 'Relatório Analítico de Concepção por Lote e Categoria Zootécnica'}
               {activeTab === 'comparativo_categoria' && 'Comparativo Consolidado de Desempenho por Categoria Animal'}
@@ -575,6 +580,21 @@ export default function ReportsPage() {
           </div>
         ) : (
           <>
+            {/* ======================================================== */}
+            {/* ABA 0: MOTOR DE RELATÓRIOS UNIFICADO (FONTE ÚNICA) */}
+            {/* ======================================================== */}
+            {activeTab === 'motor_relatorios' && (
+              <ReportEngineView
+                farms={farms}
+                seasons={seasons}
+                lots={lots}
+                activeFarmId={activeFarmId}
+                activeSeasonId={activeSeasonId}
+                vetDisplayName={vetDisplayName}
+                vetCrmv={vetCrmv}
+              />
+            )}
+
             {/* ======================================================== */}
             {/* ABA 1: LOTE X CATEGORIA ANIMAL (TABELA CRUZADA) */}
             {/* ======================================================== */}
