@@ -98,3 +98,26 @@
 ## 5. Rollback
 
 Reverter o commit desta correção na branch `staging` (não há migration de banco para reverter). **Promoção para produção não executada.**
+
+---
+
+## 6. Correção Curta Pós-Reconferência p6.3 (p6.4)
+
+### Causas Raiz Encontradas e Corrigidas
+1. **Modal "Preparar para o Curral" cortado no topo em altura baixa (`src/components/offline/CurralPrepModal.tsx`):**
+   - **Causa raiz:** o modal era renderizado dentro de `<header className="sticky top-0 z-30 h-16 ... backdrop-blur-xl">` em `Header.tsx`. Em CSS, `backdrop-filter` cria um novo *containing block* para `position: fixed`, prendendo o overlay à faixa de 64px do `<header>` e jogando o cabeçalho/botão `X` para fora da viewport.
+   - **Correção:** renderizar o modal via `createPortal(modalContent, document.body)`, overlay com `fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto`, container `max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] my-auto flex flex-col`, cabeçalho `shrink-0` com `X` destacado e clicável (`aria-label="Fechar"`), corpo `flex-1 min-h-0 overflow-y-auto`, rodapé `shrink-0`, e fechamento via `Escape`.
+2. **Sidebar abrindo só com ícones (`src/components/AppShell.tsx` e `src/components/Sidebar.tsx`):**
+   - **Causa raiz:** `Sidebar.tsx` não possui recolhimento automático por breakpoint; a leitura da chave antiga `iatf_sidebar_collapsed` no `localStorage` permitia que um valor salvo `'true'` em sessões anteriores recolhesse a barra logo na primeira carga.
+   - **Correção:** migrar a chave de preferência para `iatf_sidebar_collapsed_v2` (preservando `useState(false)` como padrão expandido com rótulos no desktop) e atualizar os filtros de limpeza de `localStorage` em `AppShell.tsx` e `Sidebar.tsx`.
+3. **Títulos duplicados em Lotes/Matrizes e cabeçalho espremido em 1024px (`src/app/lots/page.tsx`, `src/app/animals/page.tsx`, `src/components/Header.tsx`):**
+   - Removido `<h1>Gestão de Lotes de IATF</h1>` duplicado em `src/app/lots/page.tsx` (mantidos contagem, abas Estação Ativa / Histórico, busca, ordenação e `Novo Lote`).
+   - Removido `<h1>Matrizes & Rebanho Bovino</h1>` duplicado em `src/app/animals/page.tsx` (mantidos contagem, filtros e ações).
+   - `Header.tsx`: bloco esquerdo com `min-w-0 flex-1 pr-2` e `truncate`; bloco direito com `shrink-0`, seletores `max-w-28 lg:max-w-36 xl:max-w-52`, botão do curral compacto (`Curral`) abaixo de `xl` e texto completo (`Preparar para o curral`) a partir de `xl`, atalhos redundantes `Agenda`/`Novo Lote` ocultos abaixo de `xl`/`2xl` (já presentes na sidebar).
+4. **Versão PWA atualizada:** `SW_VERSION = '2026.12.23-p6.4'`, `CACHE_NAME = 'iatf-pwa-v10'` (`public/sw.js`) e `APP_VERSION = '2026.12.23-p6.4'` (`src/lib/offline/syncEngine.ts`).
+
+### Verificação p6.4
+- `git diff supabase/`: **vazio** (`ZERO` mudança em banco, RPCs, cálculos ou dados).
+- `npm run typecheck`, `npm run lint`, `npm test` (teste 10 ampliado para `createPortal`, `100dvh`, ausência de títulos duplicados em Lotes/Matrizes e `iatf_sidebar_collapsed_v2`): **PASS** (10/10).
+- Conferência visual no Preview Vercel (`iatf-git-staging-samoel-duarte-lacerda-s-projects.vercel.app`) em altura baixa, 1024px e primeira carga da sidebar: **`NOT EXECUTED`** neste turno — aguardando reconferência do Muse.
+- **Veredito honesto:** **PARCIAL** (código e suíte `PASS`, aguardando reconferência visual do Muse na p6.4).

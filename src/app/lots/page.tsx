@@ -1375,15 +1375,11 @@ export default function LotsPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-6 rounded-2xl border border-slate-800">
+      {/* Barra de ações e filtros */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/80 p-5 rounded-2xl border border-slate-800">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Layers className="w-6 h-6 text-emerald-400" />
-            Gestão de Lotes de IATF
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            {loading ? 'Carregando...' : `${filteredLots.length} lotes da ${activeFarm?.name || 'fazenda ativa'} ${seasonFilterMode === 'active' ? `na estação ${activeSeason?.name || 'ativa'}` : '(todas as estações / histórico)'}`}
+          <p className="text-sm text-slate-300">
+            {loading ? 'Carregando...' : `${filteredLots.length} ${filteredLots.length === 1 ? 'lote' : 'lotes'} da ${activeFarm?.name || 'fazenda ativa'} ${seasonFilterMode === 'active' ? `na estação ${activeSeason?.name || 'ativa'}` : '(todas as estações / histórico)'}`}
           </p>
           <div className="flex items-center gap-1.5 mt-2">
             <button

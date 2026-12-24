@@ -20,9 +20,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [isNavigating, setIsNavigating] = useState(false);
 
-  // Load saved collapse preference from localStorage
+  // Load saved collapse preference from localStorage (v2 ensures expanded default on first load)
   useEffect(() => {
-    const saved = localStorage.getItem('iatf_sidebar_collapsed');
+    const saved = localStorage.getItem('iatf_sidebar_collapsed_v2');
     if (saved !== null) {
       setCollapsed(saved === 'true');
     }
@@ -69,7 +69,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             clearTenantCache();
             clearFarmsCache();
             Object.keys(localStorage)
-              .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed')
+              .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed_v2')
               .forEach((k) => localStorage.removeItem(k));
           }
           localStorage.setItem('iatf_last_user_id', session.user.id);
@@ -119,7 +119,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const handleToggleCollapse = () => {
     setCollapsed(prev => {
       const next = !prev;
-      localStorage.setItem('iatf_sidebar_collapsed', String(next));
+      localStorage.setItem('iatf_sidebar_collapsed_v2', String(next));
       return next;
     });
   };

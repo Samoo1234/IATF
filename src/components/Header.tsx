@@ -92,30 +92,30 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 h-16 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-xl px-4 sm:px-6 lg:px-8 flex items-center justify-between transition-all">
+    <header className="sticky top-0 z-30 h-16 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-xl px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-2 transition-all">
       
       {/* Left: Mobile Toggle + Breadcrumb / Title */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 pr-2">
         <button
           onClick={onOpenMobileMenu}
-          className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-900 md:hidden border border-slate-800"
+          className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-900 md:hidden border border-slate-800 shrink-0"
           title="Abrir Menu"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div>
-          <h1 className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-sm sm:text-base lg:text-lg font-bold text-white tracking-tight truncate">
             {currentPage.title}
           </h1>
-          <p className="text-[11px] text-slate-400 hidden sm:block">
+          <p className="text-[11px] text-slate-400 hidden xl:block truncate">
             {currentPage.subtitle}
           </p>
         </div>
       </div>
 
-        {/* Right: Farm Switcher Dropdown & Quick Actions */}
-      <div className="flex items-center gap-2 sm:gap-2.5">
+      {/* Right: Farm Switcher Dropdown & Quick Actions */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         
         {/* Farm Switcher Dropdown */}
         <div className="relative" ref={dropdownRef}>
@@ -129,7 +129,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
             </div>
 
             <div className="text-left hidden sm:block">
-              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-44 lg:max-w-56 truncate">
+              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-28 lg:max-w-36 xl:max-w-52 truncate">
                 {activeFarmName}
               </span>
               <span className="text-[9px] text-slate-400 block leading-tight">
@@ -206,7 +206,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
             </div>
 
             <div className="text-left hidden sm:block">
-              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-44 lg:max-w-56 truncate">
+              <span className="font-bold text-slate-200 group-hover:text-white transition-colors block leading-tight max-w-28 lg:max-w-36 xl:max-w-52 truncate">
                 {activeSeason?.name || 'Estação Padrão'}
               </span>
               <span className="text-[9px] text-emerald-400 font-semibold block leading-tight">
@@ -265,8 +265,8 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
           aria-label="Preparar para o curral"
         >
           <DownloadCloud className="w-4 h-4 shrink-0" />
-          <span className="hidden md:inline whitespace-nowrap">Preparar para o curral</span>
-          <span className="md:hidden whitespace-nowrap">Curral</span>
+          <span className="hidden xl:inline whitespace-nowrap">Preparar para o curral</span>
+          <span className="xl:hidden whitespace-nowrap">Curral</span>
         </button>
 
         {/* Offline / Curral Sync Badge */}
@@ -278,7 +278,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
 
           <Link
             href="/agenda"
-            className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-emerald-400 hover:border-slate-700 transition-colors"
+            className="hidden xl:flex p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-emerald-400 hover:border-slate-700 transition-colors"
             title="Ir para a Agenda"
           >
             <CalendarDays className="w-4 h-4" />
@@ -286,7 +286,7 @@ export default function Header({ onOpenMobileMenu }: HeaderProps) {
           
           <Link
             href="/lots"
-            className="hidden xs:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-bold transition-all shadow-sm"
+            className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-bold transition-all shadow-sm"
           >
             <Plus className="w-3.5 h-3.5 stroke-3" />
             <span>Novo Lote</span>

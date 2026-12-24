@@ -261,9 +261,17 @@ test('Correcao de frontend: zero jargao nas telas, modal Escape/rolagem e nav mo
 
   const prep = fs.readFileSync(path.join(root, 'src/components/offline/CurralPrepModal.tsx'), 'utf8');
   assert.ok(prep.includes("e.key === 'Escape'"), 'CurralPrepModal deve fechar com Escape');
-  assert.ok(prep.includes('max-h-[90vh]'), 'CurralPrepModal deve limitar altura com rolagem interna');
+  assert.ok(prep.includes('createPortal'), 'CurralPrepModal deve usar createPortal em document.body');
+  assert.ok(prep.includes('100dvh'), 'CurralPrepModal deve respeitar altura da viewport (100dvh)');
+
+  const lotsSrc = fs.readFileSync(path.join(root, 'src/app/lots/page.tsx'), 'utf8');
+  const animalsSrc = fs.readFileSync(path.join(root, 'src/app/animals/page.tsx'), 'utf8');
+  assert.equal(/Gestão de Lotes de IATF/.test(lotsSrc), false, 'lots/page.tsx nao deve duplicar titulo do Header');
+  assert.equal(/Matrizes & Rebanho Bovino/.test(animalsSrc), false, 'animals/page.tsx nao deve duplicar titulo do Header');
 
   const shell = fs.readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
+  assert.ok(shell.includes('iatf_sidebar_collapsed_v2'), 'AppShell deve usar chave v2 para padrao expandido');
+  assert.ok(shell.includes('useState(false)'), 'AppShell deve iniciar com sidebar expandida');
   for (const label of ['Início', 'Lotes', 'Agenda', 'Estoque', 'Relatórios']) {
     assert.ok(shell.includes(`label: '${label}'`), `Nav mobile deve incluir rotulo ${label}`);
   }

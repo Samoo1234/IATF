@@ -437,14 +437,10 @@ export default function AnimalsPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-slate-900/80 p-6 rounded-2xl border border-slate-800">
+      {/* Barra de filtros e contagem */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-slate-900/80 p-5 rounded-2xl border border-slate-800">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Syringe className="w-6 h-6 text-emerald-400" />
-            Matrizes & Rebanho Bovino
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-slate-300">
             {loading ? (
               <span className="flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />

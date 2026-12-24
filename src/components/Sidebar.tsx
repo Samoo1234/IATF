@@ -160,7 +160,7 @@ export default function Sidebar({
         }
         sessionStorage.removeItem('iatf_tab_session');
         Object.keys(localStorage)
-          .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed')
+          .filter((k) => k.startsWith('iatf_') && k !== 'iatf_theme' && k !== 'iatf_sidebar_collapsed_v2')
           .forEach((k) => localStorage.removeItem(k));
         if ('BroadcastChannel' in window) {
           const bc = new BroadcastChannel('iatf_auth');
